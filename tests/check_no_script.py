@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CODE = glob.glob(os.path.join(ROOT, "qeplus", "*.py")) + [os.path.join(ROOT, "run.py")]
 BANNED_CALLS = {"runJavaScript", "toHtml", "toPlainText", "setWebChannel", "webChannel",
                 "scripts", "findText", "triggerAction", "printToPdf", "print", "save",
-                "selectedText", "hasSelection", "action"}  # (action: a page's QAction to trigger)
+                "selectedText", "hasSelection", "action", "pageAction"}  # (a page's QAction to trigger)
 BANNED_NAMES = {"QWebEngineScript", "QWebEngineScriptCollection", "QWebChannel"}
 BANNED_METHODS = {"javaScriptConsoleMessage"}
 # (file, name): the answer card's own QTextDocument, not a web page
@@ -33,7 +33,7 @@ for path in CODE:
         where = f"{name}:{getattr(node, 'lineno', '?')}"
         if isinstance(node, ast.Attribute) and node.attr in BANNED_CALLS \
                 and (name, node.attr) not in ALLOWED:
-            if node.attr in ("print", "save", "action") and name != "guest.py":
+            if node.attr in ("print", "save", "action", "pageAction") and name != "guest.py":
                 continue  # (print(), QImage.save and the like elsewhere aren't a page's)
             problems.append(f"{where}: .{node.attr}")
         if isinstance(node, ast.Name) and node.id in BANNED_NAMES:

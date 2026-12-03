@@ -334,9 +334,46 @@ assert qapp.askbar.duck_icon[0] is askbar_icon
 # downloads only from Duck.ai's own pages
 cancelled = []
 fake = types.SimpleNamespace(page=lambda: types.SimpleNamespace(
-    url=lambda: QUrl("https://example.invalid/")), cancel=lambda: cancelled.append(1))
+    url=lambda: QUrl("https://example.invalid/")), url=lambda: QUrl("https://example.invalid/f"),
+    cancel=lambda: cancelled.append(1))
 a.guest._download(fake)
 assert cancelled and "only come from Duck.ai" in toasts[-1]
+# ...nor from another site through a link on Duck.ai's page (it stays on duck.ai's address);
+# Duck.ai's own files (and the blob:/data: images it makes) are saved
+duck_page = types.SimpleNamespace(url=lambda: QUrl(HOME))
+for source, ok in (("https://example.invalid/setup.exe", False), (HOME + "img.png", True),
+                   ("blob:" + HOME + "1234", True), ("data:image/png;base64,AA", True)):
+    did = []
+    fake = types.SimpleNamespace(page=lambda: duck_page, url=lambda s=source: QUrl(s),
+                                 cancel=lambda: did.append("cancel"),
+                                 accept=lambda: did.append("accept"),
+                                 setDownloadDirectory=lambda folder: None,
+                                 isFinishedChanged=types.SimpleNamespace(connect=lambda f: None))
+    a.guest._download(fake)
+    assert did == (["accept"] if ok else ["cancel"]), (source, did)
+# a question that never reached duck.ai (Esc while it loaded) didn't give it the conversation
+a.guest.unload()
+w.turns = [["earlier question", "Claude's answer", ""]]
+a.guest_seen = 0
+w.input.setText("dropped")
+w.input.returnPressed.emit()
+a.close_ask()
+assert a.guest_seen == 0, "Duck.ai never got the conversation"
+w.turns = []
+a.open_ask()
+pump(15, until=lambda: a.guest.ready)
+# a Clear Guest data mark that can't be removed never stops the app starting
+real_remove, real_dir = guest.os.remove, guest.PROFILE_DIR
+guest.PROFILE_DIR = os.path.join(tmp, "gone")  # (not the panel's live profile)
+had_mark = os.path.exists(guest.CLEAR_MARK)
+open(guest.CLEAR_MARK, "w").close()
+guest.os.remove = lambda path: (_ for _ in ()).throw(PermissionError("locked"))
+try:
+    guest.purge_pending()
+finally:
+    guest.os.remove, guest.PROFILE_DIR = real_remove, real_dir
+if not had_mark:
+    os.remove(guest.CLEAR_MARK)
 # Recent stays hidden in Guest mode when settings change
 a.apply_settings()
 assert w.recent.isHidden() and w.foot_buttons["Open in Claude"].isHidden()
@@ -355,6 +392,28 @@ assert QGuiApplication.clipboard().text() == "retried question", \
 pump(3, until=lambda: not w.busy)
 assert w.turns[-1][1].startswith("*Copied for Duck.ai") and len(w.turns) == 1, w.turns
 w.clear_conversation()
+
+# a stream keeps its engine's logo when a check switches the bar to Duck.ai meanwhile
+was_claude = a.engines.status.get("claude")
+a.pending, w.busy = ("claude", "q", [], False), True
+a.engines.status["claude"] = (False, "Claude Code isn't signed in")
+a.update_badge()
+assert w.model == "claude", w.model
+a.pending, w.busy = None, False
+# duck.ai didn't load but Claude works now: the question goes back in the bar with its
+# screenshot and its context, not without them
+a.engines.status["claude"] = (True, "")
+pic = shot("capture-9.png")
+a.guest_waiting = ("look", "look + context", [pic], False, 0, ("some text", "Selected text"))
+a.on_guest_failed("offline")
+assert w.attachments == [pic] and os.path.exists(pic), w.attachments
+assert w.context == "some text" and w.input.text() == "look"
+w.clear_attachments()
+w.clear_context()
+w.input.clear()
+a.engines.set_status("duck", True)
+a.engines.status["claude"] = was_claude
+a.update_badge()
 
 # 14. guest_mode off: Duck.ai is never used (straight to the hand-offs), and its panel goes
 a.settings.values["guest_mode"] = False

@@ -43,7 +43,10 @@ def purge_pending() -> None:
         return
     shutil.rmtree(PROFILE_DIR, ignore_errors=True)
     if not os.path.exists(PROFILE_DIR):
-        os.remove(CLEAR_MARK)
+        try:
+            os.remove(CLEAR_MARK)
+        except OSError:
+            pass  # (tried again at the next start: never a reason not to start)
         log.info("Guest data deleted")
 
 
@@ -368,7 +371,9 @@ class GuestPanel(QWidget):
                         self.hint_timer.start()
                 self.loaded.emit()
         elif status == core.QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus:
-            log.warning("Guest panel: %s didn't load: %s", info.url().host(), info.errorString())
+            # never another site's address in the log: which sites you visit stays yours
+            log.warning("Guest panel: %s didn't load: %s",
+                        "Duck.ai" if own_host(info.url()) else "a page", info.errorString())
             if own_host(info.url()) or not self.ready:
                 self.ready = False
                 self._show_error("Duck.ai couldn't load (offline or blocked).")
@@ -396,15 +401,20 @@ class GuestPanel(QWidget):
                 and origin.scheme() in SECURE and own_host(origin)):
             self.mic_requested.emit(permission)  # asked once: the answer is stored on disk
             return
-        log.info("Guest panel: refused %s for %s", kind.name, origin.host())
+        log.info("Guest panel: refused %s for %s", kind.name,
+                 "Duck.ai" if own_host(origin) else "another site")
         permission.deny()
 
     def _download(self, request) -> None:
         """Duck.ai's own downloads (images it made) go to Downloads; another site's aren't
         saved (open that site in your browser for it)."""
         page = request.page()
-        if page is None or not own_host(page.url()):
-            log.info("Guest panel: refused a download from %s", page.url().host() if page else "?")
+        # the file's own address too: a link to another site that turns out to be a download
+        # never leaves Duck.ai's page, so page.url() alone would let it through
+        source = request.url()
+        if (page is None or not own_host(page.url())
+                or not (own_host(source) or source.scheme() in ("blob", "data"))):
+            log.info("Guest panel: refused a download from another site")
             request.cancel()
             self.message.emit("Downloads only come from Duck.ai here: open that site in your "
                               "browser to download from it.")
@@ -422,7 +432,7 @@ class GuestPanel(QWidget):
                                                          request.downloadFileName()))
 
     def open_outside(self, url: QUrl) -> None:
-        log.info("Guest panel: %s opened in the browser", url.host())
+        log.info("Guest panel: a link opened in the browser")
         QDesktopServices.openUrl(url)
 
     # --- Clear Guest data ----------------------------------------------------------------------
@@ -518,7 +528,8 @@ def _page_class(core):
             return False
 
         def done(self) -> None:
-            if self in self.page.catchers:
+            # (the 5-second timer can fire after the panel unloaded and deleted this page)
+            if shiboken6.isValid(self) and self in self.page.catchers:
                 self.page.catchers.discard(self)
                 self.deleteLater()
 

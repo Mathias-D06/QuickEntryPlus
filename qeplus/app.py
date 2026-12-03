@@ -80,7 +80,8 @@ class App:
         self.guest = GuestPanel(lambda: self.settings["guest_links"])
         self.ask.set_guest(self.guest)
         self.guest_seen = 0  # card turns Duck.ai has been given (by paste) as context
-        self.guest_waiting: tuple | None = None  # (text, question, images) until duck.ai loads
+        # (text, question, images, in_turn, seen, (context, label)) until duck.ai loads
+        self.guest_waiting: tuple | None = None
         self.mic_waiting = None  # Duck.ai's microphone request, while the notice asks you
         self.engines.status["duck"] = self.duck_status()
         self.terminals: list[tuple[str, subprocess.Popen]] = []  # sign-in windows still open
@@ -649,8 +650,9 @@ class App:
         streams, the engine giving it, whatever a check finds meanwhile."""
         engine = self.pending[0] if self.pending and self.ask.busy else self.engine()
         guest = engine == "duck"
-        if self.ask.model != self.shown_model():
-            self.ask.set_model(self.shown_model())
+        shown = "duck" if guest else self.model  # (not shown_model(): a stream keeps its logo)
+        if self.ask.model != shown:
+            self.ask.set_model(shown)
         if engine == self.model:
             self.ask.set_badge("")
         elif guest:
@@ -740,7 +742,7 @@ class App:
         message = f"{text}\n\n{label}:\n\"\"\"\n{context}\n\"\"\"" if context else text
         engine = self.engine()
         if engine == "duck":  # Guest mode: by paste, never a turn of ours
-            self.guest_ask(text, message, images)
+            self.guest_ask(text, message, images, context=(context, label))
             return
         if self.ask.guest_shown():  # an engine answers in the card again: Duck.ai makes way
             self.close_guest()
@@ -954,11 +956,12 @@ class App:
     # --- Guest mode: Duck.ai, by paste -------------------------------------------------------
 
     def guest_ask(self, text: str, message: str, images: list[str],
-                  in_turn: bool = False) -> None:
+                  in_turn: bool = False, context: tuple[str, str] = ("", "")) -> None:
         """The question (and its first screenshot) on the clipboard, Duck.ai shown and focused,
         and a hint: you paste and send it yourself. Nothing is typed, clicked or read there.
         in_turn: a retry after an engine failed, so the card's last turn is this question (it
-        says where the question went once duck.ai is there)."""
+        says where the question went once duck.ai is there). context: the bar's (text, label),
+        given back to the bar if duck.ai doesn't load and another engine answers instead."""
         self.drop_guest_waiting()  # (a question still waiting for duck.ai is replaced)
         original = message
         earlier = self.ask.transcript(skip_last=in_turn)
@@ -966,14 +969,13 @@ class App:
         if earlier and seen > self.guest_seen:  # answers Duck.ai hasn't seen
             message = (f"Our conversation so far, for context:\n\n{earlier[-4000:]}\n\n"
                        f"My question now:\n{message}")
-        self.guest_seen = seen
         first = QImage(images[0]) if images else None
         if first is not None and first.isNull():
             first = None
         put_on_clipboard(image=first, text=message)
         ready = self.guest.ready  # (before showing it: a failed load can be reported at once)
         # until duck.ai is there; if it doesn't load, the question goes on to the next hand-off
-        self.guest_waiting = (text, original, images, in_turn)
+        self.guest_waiting = (text, original, images, in_turn, seen, context)
         self.show_guest()
         if ready:
             self.guest_delivered()
@@ -986,6 +988,7 @@ class App:
         if not waiting:
             return
         images, in_turn = waiting[2], waiting[3]
+        self.guest_seen = waiting[4]  # (only now: a question that never got there gave nothing)
         saved = save_extra_images(images[1:])
         for path in images:
             discard_attachment(path)
@@ -1035,21 +1038,25 @@ class App:
         waiting, self.guest_waiting = self.guest_waiting, None
         if not waiting:
             return
-        text, message, images, in_turn = waiting
+        text, message, images, in_turn, _, context = waiting
         self.guest.hide_hint()
         self.ask.hide_guest()  # the card shows the question and the hand-off now
         self.guest.start_unload()
         nxt = self.engine()
         if nxt in ANSWERING:  # something started working meanwhile: ask it, not a hand-off
-            for path in images:
-                discard_attachment(path)
             if in_turn:
+                for path in images:
+                    discard_attachment(path)
                 self.drop_pending()
                 self.ask.show_error(f"Duck.ai couldn't load. {ENGINE_NAMES[nxt]} works now: "
                                     "ask again.")
             else:
                 if not self.ask.input.text():
                     self.ask.input.setText(text)  # back in the bar: press Enter for it
+                for path in images:  # with its screenshots and context, not without them
+                    self.ask.add_attachment(path)
+                if context[0] and not self.ask.context:
+                    self.ask.set_context(*context)
                 self.toast.show_message(f"Duck.ai couldn't load. {ENGINE_NAMES[nxt]} works now:"
                                         " press Enter to ask it.")
             return
@@ -1784,15 +1791,19 @@ def selftest() -> int:
         """Guest mode's browser in this build: Chromium's process and resources (trimmed in
         the spec) start, and render a page of our own (no network, no profile on disk)."""
         from PySide6.QtCore import QEventLoop
-        core, _ = guest_module._web()
+        import shiboken6
+        core, widgets = guest_module._web()
         profile = core.QWebEngineProfile()  # off the record; kept alive while the page lives
-        page = core.QWebEnginePage(profile)
+        view = widgets.QWebEngineView()  # the panel's own widget: its DLLs are bundled too
+        page = core.QWebEnginePage(profile, view)
+        view.setPage(page)
         loop, result = QEventLoop(), []
         page.loadFinished.connect(lambda ok: (result.append(ok), loop.quit()))
         QTimer.singleShot(30_000, loop.quit)
         page.setHtml("<title>ok</title>")
         loop.exec()
-        del page  # before its profile
+        del page
+        shiboken6.delete(view)  # its page with it, before the profile
         if result != [True]:
             raise RuntimeError("Chromium didn't render a page")
         return f"Chromium {core.qWebEngineChromiumVersion()}"
