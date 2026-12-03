@@ -46,12 +46,22 @@ log = logging.getLogger(__name__)
 
 
 def cli_env() -> dict[str, str]:
-    """A copy of our environment for a CLI (Claude Code or agy): no API keys or tokens, no
-    cloud credentials, and none of a host Claude session's variables."""
+    """A copy of our environment for a CLI (Claude Code, agy or Ollama): no API keys or tokens,
+    no cloud credentials, none of a host Claude session's variables, and no OLLAMA_HOST that
+    points off this PC (Local must stay local)."""
     return {k: v for k, v in os.environ.items()
             if k.upper() not in KEY_VARIABLES + STRIPPED_NAMES
             and not k.upper().endswith(KEY_SUFFIXES)
-            and not k.upper().startswith(STRIPPED_PREFIXES)}
+            and not k.upper().startswith(STRIPPED_PREFIXES)
+            and not (k.upper() == "OLLAMA_HOST" and not loopback(v))}
+
+
+def loopback(address: str) -> bool:
+    """OLLAMA_HOST forms: 127.0.0.1, localhost:11434, http://[::1]:11434, 0.0.0.0 (this PC)."""
+    host = address.strip().split("://")[-1].split("/")[0]
+    host = host[1:].split("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0] \
+        if host.count(":") == 1 else host
+    return host.lower() in ("", "127.0.0.1", "localhost", "::1", "0.0.0.0")
 
 
 def valid_session_id(value) -> bool:

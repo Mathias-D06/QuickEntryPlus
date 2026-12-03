@@ -218,12 +218,16 @@ a.toggle_model()  # straight back: Gemini answered everything visible, so no han
 assert a.model == "gemini" and not a.gemini.handover
 a.toggle_model()
 assert a.model == "claude"
-# no agy: the switch is refused with a message, nothing goes into the conversation
-agy_cli.find_agy = qapp.find_agy = lambda: None
+# no agy: the choice still switches (the fallback chain covers it, so Gemini's browser
+# hand-off stays reachable), and nothing goes into the conversation
+agy_cli.find_agy = lambda: None
 turns_before = [list(t) for t in w.turns]
 a.toggle_model()
-assert a.model == "claude" and w.turns == turns_before and "Antigravity" in toasts[-1]
-agy_cli.find_agy = qapp.find_agy = lambda: r"C:\fake\agy.exe"
+assert a.model == "gemini" and w.turns == turns_before, w.turns
+a.toggle_model()
+assert a.model == "claude" and w.turns == turns_before
+agy_cli.find_agy = lambda: r"C:\fake\agy.exe"
+a.engines.status.pop("gemini", None)
 
 # while an answer streams, the switch waits
 w.busy = True

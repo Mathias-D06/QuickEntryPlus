@@ -440,7 +440,11 @@ class FakeRecorder:
 
 
 class FakeClaude:
-    busy, session_id, fallback = False, None, ""
+    busy = False
+    seen, problem, handover, fallback, session_id = 0, "", False, "", None
+
+    def hand_over(self, transcript):
+        pass
 
     def start(self):
         pass
@@ -555,7 +559,7 @@ a.set_paused(True)
 a.keyhook.stop()
 assert not a.recorder.recording and a.target == "popup" and not transcribed
 assert not a.deliverer.active
-a.deliverer._paste()
+a.deliverer._paste(a.deliverer.gen)
 assert pressed == [], "pasted while paused"
 opened = []
 with patched(a, open_popup=lambda: opened.append(1)):

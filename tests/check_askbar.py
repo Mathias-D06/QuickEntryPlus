@@ -41,6 +41,10 @@ calls = []
 
 class FakeClaude:
     busy = False
+    seen, problem, handover, fallback, session_id = 0, "", False, "", None
+
+    def hand_over(self, transcript):
+        pass
 
     def start(self):
         calls.append("start")
@@ -51,7 +55,7 @@ class FakeClaude:
     def stop(self):
         calls.append("stop")
 
-    def reset(self):
+    def reset(self, start=True):
         calls.append("reset")
 
     def ask(self, text, images):

@@ -168,6 +168,52 @@ What's different about Gemini here:
 (Gemini CLI itself can't be used: it no longer accepts a Google sign-in for personal accounts,
 "This client is no longer supported…".)
 
+### On a PC where nothing is signed in yet
+
+The card works out which engines it can use, in the background: at start-up, and again when
+you open the bar if something was missing. It checks Claude Code (`claude auth status`, a
+claude.ai sign-in only), Gemini (`agy models`), Local (Ollama, if you turned it on) and Claude
+Desktop. No API keys are involved anywhere.
+
+If the model you chose can't answer here, the next one that can does: your choice first, then
+**Claude → Gemini → Local → Claude Desktop → your browser**. A small badge on the bar says so
+("Using Local"); hover it for the reason, click it for **Engine setup**. Your choice (the logo)
+stays as it is, and is used again as soon as it works. If an engine turns out not to be signed in
+while you ask, that question goes once more to the next engine, with the conversation so far
+and its screenshots.
+
+**Hand-offs**, when nothing answers in the card, take the question out of it, after one click
+(tick "Don't ask again" to skip that next time; Engine setup turns it back on). Mid-conversation,
+the conversation so far goes along (its last 4,000 characters). Esc, Pause or New stops a
+hand-off that hasn't been sent yet.
+- **Claude Desktop**: starts Claude if needed (the browser instead if it can't be started, or
+  its window doesn't show within about 10 s), then types the question into its pop-up (your
+  `popup_shortcut`) and sends it. If the pop-up already holds a draft of yours, or with a
+  screenshot, it opens a new chat in Claude's window instead (the pop-up ignores pasted images),
+  pastes, and sends, but only after checking it really is a new chat's message box. Once it's
+  sent, the card says the answer appears in the Claude window; any other screenshots are saved
+  to `Pictures\Quick Entry Plus`.
+- **Your browser**: copies the question (and the first screenshot; any others are saved to
+  `Pictures\Quick Entry Plus`) and opens claude.ai, or Gemini if that's your choice (even when
+  agy isn't installed). Paste with Ctrl+V. With a screenshot the card stays open: if only the
+  screenshot pastes, copy the question from there.
+
+**Engine setup** (shown once when no CLI is signed in; later from the tray or the badge) lists
+what works here, with buttons that open a terminal window to sign in: Claude (`claude auth
+login`, the copy that comes with Claude Desktop) or Gemini (`agy acp --login`; if that doesn't
+sign you in, run `agy` on its own). If the command fails, the window stays open until you press
+a key, so you can read why. The engine is checked again when the window closes.
+
+**Local** (off by default): a model on this PC through [Ollama](https://ollama.com), free and
+offline. Install Ollama, set `"local_engine": true`, and click **Download gemma3:4b** in Engine
+setup (about 3 GB; it runs on a laptop CPU or GPU and can read screenshots). It then joins the
+logo's switch (Claude → Gemini → Local). It has no tools and no memory of its own: each question
+carries the conversation so far. It always runs on this PC: an `OLLAMA_HOST` pointing elsewhere
+is ignored, and Ollama's hosted (`-cloud`) models aren't accepted as `ollama_model`. If Ollama is
+installed but not running, Engine setup says so (start the Ollama app).
+
+Screenshots, window captures and dictation work whatever engine is (or isn't) available.
+
 ### More ways to ask
 
 Each of these can be switched on or off in the settings file. Push-to-talk is **off** by
@@ -265,6 +311,8 @@ soon as you save.
 | `animations` | `true`/`false` (default `true`): open/close, card, chip and button animations. Also off whenever Windows' Animation effects setting is off |
 | `hydrogen_level` | `low`, `medium` (default), `high` or `xhigh`: Gemini 4 Hydrogen's reasoning level in the card |
 | `model_toggle_key` | The bar's Claude/Gemini switch (default `Alt+G`, only while the bar has focus), or `""` to turn it off |
+| `local_engine` | `true`/`false` (default `false`): answer with a model on this PC through Ollama |
+| `ollama_model` | The Ollama model for Local (default `gemma3:4b`) |
 | `popup_shortcut` | Claude's quick entry shortcut, used to reopen the pop-up (after a cancelled screenshot, for example). Change it if you changed Claude's |
 | `hotkeys` | Modifiers `Alt` `Ctrl` `Shift` `Win`, plus `A`–`Z`, `0`–`9`, `Space`, `Tab` or `Enter` (these need at least one modifier), or `F1`–`F24`. `""` turns a hotkey off |
 | `voice_engine` | `whisper` (on this PC) or `windows` (Win+H). An old `gemini` value means `whisper` |
@@ -280,7 +328,8 @@ file. A single bad value falls back to its default, with a message naming it.
 until you resume. It also discards any recording, cancels a screenshot or paste in progress, and
 drops a transcription or selection copy that finishes while paused.
 **Start with Windows**, **Open settings file**, **Open log**, **Reset position** (the answer
-bar back to the top centre, forgetting where you dragged it), **Quit**.
+bar back to the top centre, forgetting where you dragged it), **Engine setup…** (which engines
+work here, and buttons to sign in), **Quit**.
 
 Log: `%APPDATA%\QuickEntryPlus\qeplus.log` (1 MB, 3 old copies kept). Unexpected errors are
 logged and shown as a small message; they never crash the app.
@@ -333,6 +382,7 @@ Self-checks (each runs on its own; input is mocked wherever something would be t
 .venv\Scripts\python tests\check_shortcuts.py  # the two quick entries never mixed up (keys mocked)
 .venv\Scripts\python tests\check_models.py     # Claude / Gemini switching (fake agy, no network)
 .venv\Scripts\python tests\check_agy_live.py   # real agy: answers, sees a screenshot, refuses commands/writes/web
+.venv\Scripts\python tests\check_engines.py    # engine checks, fallbacks, hand-offs, setup, Local (all mocked)
 .venv\Scripts\python tests\check_claude_cli.py # real Claude Code: stream, follow-up, resume, no orphans
 .venv\Scripts\python tests\check_keys.py       # push-to-talk and double-tap logic, the real hook
 .venv\Scripts\python tests\check_sessions.py   # recent sessions, including a real resume

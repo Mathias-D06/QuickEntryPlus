@@ -40,6 +40,8 @@ DEFAULTS = {
     "animations": True,          # also off when Windows' Animation effects setting is off
     "hydrogen_level": "medium",  # Gemini 4 Hydrogen's reasoning level: low | medium | high | xhigh
     "model_toggle_key": "Alt+G",  # in the bar: switch Claude / Gemini (like the logo); "" = off
+    "local_engine": False,       # answer with a model on this PC through Ollama (free, offline)
+    "ollama_model": "gemma3:4b",  # small, runs on a laptop CPU or GPU, reads screenshots
 }
 CHOICES = {"toolbar_position": ("auto", "right", "below"), "voice_engine": ("whisper", "windows"),
            "whisper_model": MODELS, "double_tap_key": ("Ctrl", "Alt"),
@@ -109,6 +111,11 @@ def validate(raw: dict) -> tuple[dict, list[str]]:
             problems.append(f"{key} should be {allowed}, not {value!r}")
         elif isinstance(value, str) and not value.strip():
             problems.append(f"{key} is empty")
+        elif key == "ollama_model" and (value.startswith("-") or value != value.strip()
+                                        or " " in value or value.endswith("cloud")):
+            # never an option for `ollama run`, and never one of Ollama's hosted models
+            problems.append(f"ollama_model should be a model on this PC, like gemma3:4b, "
+                            f"not {value!r}")
         else:
             out[key] = value
     problems += duplicates(out)

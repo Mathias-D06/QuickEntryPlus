@@ -114,6 +114,10 @@ a.transcriber.start = lambda wav, *args: calls.append(("transcribe", len(wav)))
 
 class FakeClaude:
     busy = False
+    seen, problem, handover, fallback, session_id = 0, "", False, "", None
+
+    def hand_over(self, transcript):
+        pass
 
     def start(self):
         pass

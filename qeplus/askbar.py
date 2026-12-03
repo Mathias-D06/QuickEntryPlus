@@ -23,7 +23,7 @@ from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QPoint, QPointF, Q
 from PySide6.QtGui import (QColor, QCursor, QDesktopServices, QFont, QGuiApplication,
                            QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
                            QRegion, QScreen, QShortcut, QTextDocument)
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QGraphicsOpacityEffect,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QGraphicsOpacityEffect,
                                QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextBrowser,
                                QToolButton, QVBoxLayout, QWidget)
 
@@ -103,14 +103,26 @@ class SafeTextBrowser(QTextBrowser):
 
 
 GEMINI_ACCENT, GEMINI_ACCENT_2 = QColor("#5b8def"), QColor("#a17ef0")  # blue, then violet
-ACCENTS = {"claude": ACCENT, "gemini": GEMINI_ACCENT}
-NAMES = {"claude": "Claude", "gemini": "Gemini 4 Hydrogen"}
+LOCAL_ACCENT = QColor("#6fbf73")  # green: on this PC
+ACCENTS = {"claude": ACCENT, "gemini": GEMINI_ACCENT, "local": LOCAL_ACCENT}
+NAMES = {"claude": "Claude", "gemini": "Gemini 4 Hydrogen", "local": "Local"}
 
 
 def paint_mark(p: QPainter, model: str, c: float = 12.0) -> None:
-    """Our own marks, not the companies' logos: a clay asterisk (Claude) or a blue-violet
-    four-point sparkle (Gemini), centred on (c, c) in a 24-unit box."""
+    """Our own marks, not the companies' logos: a clay asterisk (Claude), a blue-violet
+    four-point sparkle (Gemini) or a green chip (Local), centred on (c, c) in a 24-unit box."""
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if model == "local":  # a chip: on this PC
+        pen = QPen(LOCAL_ACCENT, 2)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(c - 6, c - 6, 12, 12), 3, 3)
+        for d in (-3, 0, 3):  # its pins
+            p.drawLine(QPointF(c + d, c - 9), QPointF(c + d, c - 7))
+            p.drawLine(QPointF(c + d, c + 7), QPointF(c + d, c + 9))
+        p.setBrush(LOCAL_ACCENT)
+        p.drawEllipse(QPointF(c, c), 1.8, 1.8)
+        return
     if model == "gemini":
         r = 8.5
         path = QPainterPath(QPointF(c, c - r))
@@ -153,6 +165,7 @@ class ModelLogo(QAbstractButton):
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.tip, self.shortcut = tip, ""
         self.model, self.previous = "claude", "claude"
+        self.next_model = "gemini"  # what a click switches to (set by the app)
         self.flip = Tween(self, lambda _: self.update(), 1.0)
         self.tip_timer = QTimer(self, singleShot=True, interval=500)
         self.tip_timer.timeout.connect(lambda: self.tip.show_for(self, self.label(),
@@ -160,8 +173,7 @@ class ModelLogo(QAbstractButton):
         self.setAccessibleName(self.label())
 
     def label(self) -> str:
-        other = "gemini" if self.model == "claude" else "claude"
-        return f"{NAMES[self.model]} · click to switch to {NAMES[other]}"
+        return f"{NAMES[self.model]} · click to switch to {NAMES[self.next_model]}"
 
     def set_model(self, model: str, animate: bool = True) -> None:
         self.previous, self.model = self.model, model
@@ -447,7 +459,8 @@ class AskWindow(QWidget):
     open_in_claude = Signal()
     closed = Signal()             # Esc or the hotkey again
     copied = Signal(str)          # a code block's text, for the app to put on the clipboard
-    model_toggle = Signal()       # the logo (or its shortcut): switch Claude / Gemini
+    model_toggle = Signal()       # the logo (or its shortcut): the next model in the cycle
+    engine_setup = Signal()       # the badge: show which engines work, and how to sign in
 
     def __init__(self, shortcuts: dict[str, str], positions_path: str = POSITIONS):
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
@@ -537,6 +550,16 @@ class AskWindow(QWidget):
             row.addWidget(w)
         self.reveals = {w: ChipReveal(w) for w in (self.chip, self.context_chip, self.clip_chip,
                                                    self.clip_x)}
+        # which engine answers while yours can't ("Using Local"); the reason on hover
+        self.badge = QToolButton()
+        self.badge.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.badge.setStyleSheet(f"QToolButton {{ color: {MUTED}; background: transparent;"
+                                 f" border: 1px solid rgba(255,255,255,30); border-radius: 9px;"
+                                 f" padding: 1px 8px; font-size: 11px; }}"
+                                 f"QToolButton:hover {{ color: {TEXT}; }}")
+        self.badge.clicked.connect(self.engine_setup.emit)
+        self.badge.hide()
+        row.addWidget(self.badge)
         self.buttons: dict[str, IconButton] = {}
         for name, label in (("screenshot", "Screenshot"), ("window", "Attach window"),
                             ("voice", "Dictate")):
@@ -556,6 +579,13 @@ class AskWindow(QWidget):
         col = QVBoxLayout(self.card)
         col.setContentsMargins(18, 14, 10, 10)
         col.setSpacing(8)
+        # a message with buttons at the top of the card: the hand-off question, engine setup
+        self.notice = QWidget()
+        self.notice_col = QVBoxLayout(self.notice)
+        self.notice_col.setContentsMargins(0, 0, 8, 4)
+        self.notice_col.setSpacing(8)
+        self.notice.hide()
+        col.addWidget(self.notice)
         self.view = SafeTextBrowser()
         self.view.setOpenLinks(False)
         self.view.anchorClicked.connect(self._link)
@@ -617,6 +647,68 @@ class AskWindow(QWidget):
         if key and key not in taken:  # like the logo; only while the bar has focus
             self.shortcuts.append(QShortcut(QKeySequence(key), self, self.model_toggle.emit))
 
+    # --- engines: the badge and the notice ----------------------------------------------------
+
+    def set_badge(self, text: str, why: str = "") -> None:
+        """'Using Local' while a fallback answers ('' hides it); why shows on hover."""
+        self.badge.setText(text)
+        self.badge.setToolTip(f"{why}. Click for engine setup." if why else "")
+        self.badge.setAccessibleName(f"{text}: {why}" if why else text)
+        self.badge.setVisible(bool(text))
+
+    def show_notice(self, text: str, buttons: list[tuple[str, object]], tick: str = "") -> None:
+        """A message at the top of the card with buttons (label, callback) and maybe a tick box
+        (notice_ticked() reads it)."""
+        while self.notice_col.count():  # the previous notice's widgets
+            item = self.notice_col.takeAt(0)
+            olds = [item.widget()] if item.widget() else []
+            while item.layout() and item.layout().count():
+                olds.append(item.layout().takeAt(0).widget())
+            for old in filter(None, olds):
+                old.hide()  # at once: deleteLater waits for the event loop
+                old.deleteLater()
+        label = QLabel(text)
+        label.setTextFormat(Qt.TextFormat.PlainText)  # reasons can come from a CLI
+        label.setWordWrap(True)
+        label.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
+        self.notice_col.addWidget(label)
+        self.notice_tick = None
+        if tick:
+            self.notice_tick = QCheckBox(tick)
+            self.notice_tick.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
+            self.notice_col.addWidget(self.notice_tick)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for i, (name, callback) in enumerate(buttons):
+            btn = QPushButton(name)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            strong = i == 0  # the first button is the main one
+            btn.setStyleSheet(
+                f"QPushButton {{ color: {TEXT}; background: "
+                f"{selection(self.accent) if strong else 'rgba(255,255,255,14)'};"
+                f" border: 1px solid rgba(255,255,255,22); border-radius: 8px;"
+                f" padding: 4px 12px; font-size: 12px; }}"
+                f"QPushButton:hover {{ background: rgba(255,255,255,28); }}")
+            btn.clicked.connect(callback)
+            row.addWidget(btn)
+        row.addStretch(1)
+        self.notice_col.addLayout(row)
+        self.notice.show()
+        self._show_card()
+        self._fit()
+
+    def notice_ticked(self) -> bool:
+        return bool(self.notice_tick and self.notice_tick.isChecked())
+
+    def hide_notice(self) -> None:
+        if self.notice.isHidden():
+            return
+        self.notice.hide()
+        if not self.turns:
+            self._hide_card()
+        else:
+            self._fit()
+
     # --- which model answers ---------------------------------------------------------------
 
     def set_model(self, model: str, animate: bool = True) -> None:
@@ -625,7 +717,7 @@ class AskWindow(QWidget):
         if model == self.model and not animate:
             return
         self.model = model
-        self.input.setPlaceholderText("Ask Gemini…" if model == "gemini" else "Ask Claude…")
+        self.input.setPlaceholderText(f"Ask {NAMES[model].split()[0]}…")
         self.logo.set_model(model, animate)
         self.accent_from, self.accent_to = QColor(self.card.accent), QColor(ACCENTS[model])
         self.accent = QColor(ACCENTS[model])
@@ -636,6 +728,11 @@ class AskWindow(QWidget):
             self.accent_t.stop()
             self._accent_step(1.0)
         self._apply_styles()
+
+    def set_next_model(self, model: str) -> None:
+        """What a click on the logo switches to (its tooltip and accessible name say so)."""
+        self.logo.next_model = model
+        self.logo.setAccessibleName(self.logo.label())
 
     def _accent_step(self, t) -> None:
         a, b = self.accent_from, self.accent_to
@@ -906,6 +1003,7 @@ class AskWindow(QWidget):
         # once there's an answer the card stays on top until Esc
         if (e.type() == e.Type.ActivationChange and not self.isActiveWindow()
                 and not self.turns and not self.attachments and not self.context
+                and self.notice.isHidden()  # Engine setup stays while you sign in elsewhere
                 and self.isVisible()):
             QTimer.singleShot(0, lambda: None if self.isActiveWindow() else self.closed.emit())
         super().changeEvent(e)
@@ -1014,10 +1112,12 @@ class AskWindow(QWidget):
         self._hide_card()
         self.input.setFocus()
 
-    def transcript(self) -> str:
-        """The conversation as plain Markdown, for Open in Claude."""
-        # "Assistant": the answers may come from either model
-        return "\n\n".join(f"**Me:** {q}\n\n**Assistant:** {a}" for q, a, _ in self.turns if q)
+    def transcript(self, skip_last: bool = False) -> str:
+        """The conversation as plain Markdown, for Open in Claude and hand-overs (skip_last:
+        without the question that's being asked again)."""
+        turns = self.turns[:-1] if skip_last else self.turns
+        # "Assistant": the answers may come from any of the engines
+        return "\n\n".join(f"**Me:** {q}\n\n**Assistant:** {a}" for q, a, _ in turns if q)
 
     def _render(self) -> None:
         bar = self.view.verticalScrollBar()
@@ -1072,6 +1172,7 @@ class AskWindow(QWidget):
         if screen is None:
             return  # no screen at all (between monitor changes): fit on the next render
         if not self.card.isHidden():
+            self.view.setVisible(bool(self.turns))  # just the notice: no empty answer area
             self.layout().activate()  # a card that just appeared has no width yet to wrap to
             area = screen.availableGeometry()
             doc = self.view.document()
@@ -1082,6 +1183,8 @@ class AskWindow(QWidget):
             col = self.card.layout()
             m = col.contentsMargins()
             chrome = m.top() + m.bottom() + col.spacing() + self.foot.sizeHint().height()
+            if not self.notice.isHidden():
+                chrome += self.notice.sizeHint().height() + col.spacing()
             target = max(60, min(int(doc.size().height()) + 8, cap - chrome))
             if instant or self.fresh_card or not self.isVisible():
                 self.fresh_card = False

@@ -6,6 +6,7 @@ import ctypes
 import json
 import logging
 import os
+import shutil
 import secrets
 import subprocess
 import sys
@@ -13,18 +14,20 @@ import threading
 import time
 from logging.handlers import RotatingFileHandler
 
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QGuiApplication, QIcon, QImage
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QImage
 from PySide6.QtWidgets import QApplication, QMenu
 
 from . import __version__, sessions, uia, voice
 from . import toolbar as toolbar_module
 from .askbar import AskWindow, Glyph
 from .capture import frame_rect, screen_image, window_image
-from .agy_cli import AgySession, find_agy
-from .agy_cli import friendly_error as agy_friendly_error
-from .claude_cli import ATTACHMENTS, ClaudeSession
-from .deliver import NEW_CHAT, Deliverer, put_on_clipboard
+from .agy_cli import AgySession
+from .engines import ANSWERING, Engines, choose, find_ollama, login_command, open_terminal
+from .engines import NAMES as ENGINE_NAMES
+from .ollama_cli import OllamaSession
+from .claude_cli import ATTACHMENTS, ClaudeSession, discard_attachment
+from .deliver import NEW_CHAT, VK_RETURN, Deliverer, put_on_clipboard, typing_time
 from .hotkeys import Hotkeys, parse, when_released
 from .keyhook import TAP_KEYS, KeyHook, SessionWatch, ptt_vk
 from . import settings as settings_module
@@ -57,7 +60,23 @@ class App:
         self.ask = AskWindow(self.settings["hotkeys"])
         self.claude = ClaudeSession()
         self.gemini = AgySession(lambda: self.settings["hydrogen_level"])
-        self.model = "claude"  # which one answers in the card: claude | gemini (main() restores)
+        self.local = OllamaSession(lambda: self.settings["ollama_model"])
+        self.model = "claude"  # your choice: claude | gemini | local (main() restores the last)
+        # which engines work here (checked off the Qt thread; main() starts the first check)
+        self.engines = Engines(lambda: (self.settings["local_engine"],
+                                        self.settings["ollama_model"]))
+        # the question being answered, for one retry: (engine, question, spare copies of its
+        # screenshots, retried)
+        self.pending: tuple | None = None
+        self.handoff = Deliverer()  # Claude Desktop hand-offs (the toolbar keeps its own)
+        self.handoff_gen = 0  # cancel_handoff() bumps it: a waiting hand-off step then stops
+        self.handoff_waiting: tuple | None = None  # (engine, question, images) at Send/Cancel
+        self.handoff_note = ""
+        self.notice_kind = ""  # what the card's notice shows: "" | "setup" | "handoff"
+        self.setup_first = False
+        self.terminals: list[tuple[str, subprocess.Popen]] = []  # sign-in windows still open
+        self.terminal_timer = QTimer(interval=1000)
+        self.terminal_timer.timeout.connect(self.poll_terminals)
         # global hotkeys that are always on (except while paused)
         self.ask_key = Hotkeys(int(self.ask.winId()), self.global_bindings())
         self.target = "popup"  # where the next transcript goes: popup | ask | ptt
@@ -93,14 +112,18 @@ class App:
         self.ask.open_in_claude.connect(self.ask_open_in_claude)
         self.ask.closed.connect(self.close_ask)
         self.ask.copied.connect(self.copy_code)
-        for session in (self.claude, self.gemini):  # only the active one ever runs
+        for name in ANSWERING:  # only the one in use ever runs
+            session = getattr(self, name)
             session.text.connect(self.ask.add_text)
             session.finished.connect(self.ask.finish_turn)
-            session.failed.connect(self.ask.show_error)
+            session.failed.connect(lambda message, n=name: self.on_engine_failed(n, message))
             # after the card has the full answer; a failed turn never overwrites a saved session
-            session.finished.connect(self.save_session)
+            session.finished.connect(lambda n=name: self.save_session(n))
             session.notice.connect(self.toast.show_message)
         self.ask.model_toggle.connect(self.toggle_model)
+        self.ask.engine_setup.connect(self.show_engine_setup)
+        self.engines.changed.connect(self.on_engines_changed)
+        self.handoff.done.connect(self.on_handoff_done)
         self.ask.recent_requested.connect(self.show_recent)
         self.ask.clipboard_accepted.connect(self.attach_clipboard)
         self.clip_changed = 0.0      # when someone else last copied something
@@ -126,6 +149,7 @@ class App:
         toolbar_module.user_animations = self.settings["animations"]
         if self.settings["voice_engine"] == "whisper" or self.settings["push_to_talk"]:
             self.transcriber.preload(self.settings["whisper_model"])  # first dictation is quick
+        self.engines.check("local")  # local_engine or ollama_model may have changed
         g = self.gemini  # a new hydrogen_level: restart an idle warm process with it
         if g.proc and not g.busy and g.started_level != self.settings["hydrogen_level"]:
             g.stop()
@@ -532,72 +556,404 @@ class App:
         self.ask.buttons["window"].set_label(f"Attach {window_name(self.before_ask)}")
         self.ask.open()
         self.offer_clipboard()
-        self.backend.start()  # warm: the first answer starts ~1-2 s after Enter
-        self.backend.check_account()  # picks up a sign-in fixed (or changed) since start-up
+        self.engines.check_missing()  # something missing at start-up may work by now
+        self.update_badge()
+        if self.engine() in ANSWERING:
+            self.backend.start()  # warm: the first answer starts ~1-2 s after Enter
+            self.backend.check_account()  # picks up a sign-in fixed (or changed) since start-up
+        self.maybe_first_setup()
+
+    def maybe_first_setup(self) -> None:
+        """Once: no CLI is signed in on this PC (as soon as both checks are in)."""
+        status = self.engines.status
+        if (self.ask.isVisible() and not self.ask.busy and not self.notice_kind
+                and "claude" in status and "gemini" in status
+                and not self.engines.signed_in_cli() and not load_state().get("setup_seen")):
+            self.show_engine_setup(first=True)
+
+    # --- engines: which one answers ----------------------------------------------------
+
+    def on_engines_changed(self) -> None:
+        if self.engines.status.get("claude") == (True, "") and self.claude.problem:
+            self.claude._set_problem("")  # signed in since: Claude answers (and the tray clears)
+        self.update_badge()
+        self.maybe_first_setup()
+
+    def why_not(self, engine: str) -> str:
+        """Why an engine isn't the one answering, for the badge, toasts and the hand-off."""
+        reason = self.engines.reason(engine)
+        if reason:
+            return reason
+        if engine in self.engines.checking or engine not in self.engines.status:
+            return f"{ENGINE_NAMES[engine]} is still being checked"
+        return f"{ENGINE_NAMES[engine]} isn't available"
+
+    def engine(self) -> str:
+        """Your choice if it works here, else the next one that does (engines.choose)."""
+        return choose(self.model, self.engines.status)
 
     @property
     def backend(self) -> ClaudeSession:
-        """The session answering in the card (each model keeps its own)."""
-        return self.gemini if self.model == "gemini" else self.claude
+        """The session answering in the card: the engine in use, or your choice while the
+        question goes to a hand-off (each keeps its own conversation)."""
+        engine = self.engine()
+        return getattr(self, engine if engine in ANSWERING else self.model)
+
+    def cycle(self) -> list[str]:
+        """What the logo switches between: the engines that answer in the card."""
+        local = self.settings["local_engine"] and self.engines.available("local")
+        return ["claude", "gemini"] + (["local"] if local else [])
+
+    def next_model(self) -> str:
+        models = self.cycle()
+        return models[(models.index(self.model) + 1) % len(models)] if self.model in models \
+            else models[0]
+
+    def update_badge(self) -> None:
+        """'Using Local' (and why) while a fallback answers for your choice. While an answer
+        streams, the engine giving it, whatever a check finds meanwhile."""
+        engine = self.pending[0] if self.pending and self.ask.busy else self.engine()
+        if engine == self.model:
+            self.ask.set_badge("")
+        else:
+            self.ask.set_badge(f"Using {ENGINE_NAMES[engine]}", self.why_not(self.model))
+        self.ask.set_next_model(self.next_model())
+        if self.notice_kind == "setup" and not self.ask.notice.isHidden():
+            self.show_engine_setup(self.setup_first)  # it shows each engine's status
 
     def toggle_model(self) -> None:
-        """The logo (or its shortcut): switch the card between Claude and Gemini 4 Hydrogen.
-        Each keeps its own session; mid-conversation, the next question takes the visible
-        conversation along, so the other model doesn't start cold."""
+        """The logo (or its shortcut): the next model that answers in the card. Each keeps its
+        own session; mid-conversation, the next question takes the visible conversation
+        along, so the other model doesn't start cold."""
         if self.ask.busy:
             self.toast.show_message("Wait for the answer (or press Esc) before switching.")
             return
-        self.set_model("gemini" if self.model == "claude" else "claude")
+        self.set_model(self.next_model())
 
-    def set_model(self, model: str, animate: bool = True) -> None:
-        if model not in ("claude", "gemini") or model == self.model:
+    def set_model(self, model: str, animate: bool = True, restoring: bool = False) -> None:
+        """restoring: start-up, before the checks are in; Local is kept if it's turned on (the
+        badge shows the fallback until its check says it works)."""
+        if model not in ANSWERING or model == self.model:
             self.ask.set_model(self.model, animate=False)
             return
-        if model == "gemini" and find_agy() is None:  # say so; never an error in the card
-            self.toast.show_message(agy_friendly_error("", None))
+        if (model == "local" and model not in self.cycle()
+                and not (restoring and self.settings["local_engine"])):
+            self.toast.show_message(f"{self.why_not('local')}.")
             return
         self.backend.stop()
         self.model = model
         self.ask.set_model(model, animate)
         save_state({"model": model})
+        session = self.backend
         # only if there are turns it hasn't answered: switching straight back resends nothing
-        if len(self.ask.turns) > self.backend.seen:
-            self.backend.hand_over(self.ask.transcript())
-        if self.ask.isVisible():
-            self.backend.check_account()
-            if self.backend.problem:  # (Claude) a sign-in problem: a message, not a turn
-                self.toast.show_message(self.backend.problem)
+        if len(self.ask.turns) > session.seen:
+            session.hand_over(self.ask.transcript())
+        if self.ask.isVisible() and self.engine() in ANSWERING:
+            session.check_account()
+            if session.problem:  # (Claude) a sign-in problem: a message, not a turn
+                self.toast.show_message(session.problem)
             else:
-                self.backend.start()
-        log.info("answer card model: %s", model)
+                session.start()
+        self.update_badge()
+        log.info("answer card model: %s (answering: %s)", model, self.engine())
 
     def close_ask(self) -> None:
         """Esc: hide everything and end the process; the conversation resumes next time."""
-        self.backend.stop()
+        self.cancel_handoff()
+        for session in (self.claude, self.gemini, self.local):
+            session.stop()
         self.ask.tip.hide()
+        self.hide_notice()  # a hand-off waiting for Send isn't sent
         self.ask.dismiss()
         if self.ask.busy:
             self.ask.show_error("Stopped.")
+        self.drop_pending()
+
+    def hide_notice(self) -> None:
+        kind, self.notice_kind = self.notice_kind, ""
+        if kind == "handoff" and self.handoff_waiting:
+            self.answer_handoff(False, *self.handoff_waiting)
+        self.ask.hide_notice()
+
+    def drop_pending(self) -> None:
+        """The question is answered (or given up): its spare screenshots aren't needed."""
+        if self.pending and not self.pending[3]:  # after a retry, the next engine has them
+            for path in self.pending[2]:
+                discard_attachment(path)
+        self.pending = None
 
     def ask_submit(self, text: str) -> None:
         images = list(self.ask.attachments)
         context, label = self.ask.context, self.ask.context_label
-        self.ask.clear_attachments(delete=False)  # the session deletes them once read
-        self.backend.fallback = self.ask.transcript()  # if --resume finds nothing
+        self.ask.clear_attachments(delete=False)  # the session (or hand-off) deletes them
         self.ask.clear_context()
         self.ask.hide_clipboard_offer()
-        self.ask.begin_turn(text, len(images), label.lower() if context else "")
+        self.hide_notice()
         message = f"{text}\n\n{label}:\n\"\"\"\n{context}\n\"\"\"" if context else text
-        self.backend.ask(message, images)
+        engine = self.engine()
+        if engine in ANSWERING:
+            session = getattr(self, engine)
+            if len(self.ask.turns) > session.seen:  # a fallback taking over mid-conversation
+                session.hand_over(self.ask.transcript())
+            session.fallback = self.ask.transcript()  # if --resume finds nothing
+        self.ask.begin_turn(text, len(images), label.lower() if context else "")
+        # for one retry (on_engine_failed): the engine deletes the screenshots it was given
+        self.pending = (engine, message, spare_copies(images) if engine in ANSWERING else [],
+                        False)
+        if engine in ANSWERING:
+            session.ask(message, images)
+        else:
+            self.confirm_handoff(engine, message, images)
 
-    def save_session(self, *_) -> None:
-        """After an answer: that model has now seen the whole conversation, which is saved."""
-        self.backend.seen = len(self.ask.turns)
-        if self.settings["recent_sessions"] and self.backend.session_id:
+    def on_engine_failed(self, engine: str, message: str) -> None:
+        """An engine said it isn't signed in or installed: mark it, and ask the same question
+        once more with the next engine. Any other error is just an error in the card."""
+        low = message.lower()
+        lost = any(s in low for s in ("isn't signed in", "isn't installed", "not logged in",
+                                      "not signed in", "not your claude account"))
+        reason = ("isn't installed" if "installed" in low
+                  else "isn't signed in to your Claude account" if "not your claude" in low
+                  else "isn't signed in")
+        if lost:  # whether or not it's retried: the badge and the next question know
+            self.engines.mark(engine, f"{ENGINE_NAMES[engine]} {reason}")
+        if not self.ask.busy and self.pending is None:  # warming up, nothing asked: no error turn
+            if not lost:
+                self.toast.show_message(message)
+            return
+        if not (lost and self.pending and self.pending[0] == engine and not self.pending[3]):
+            self.drop_pending()
+            self.ask.show_error(message)
+            return
+        _, question, spare, _ = self.pending
+        nxt = self.engine()
+        self.pending = (nxt, question, spare, True)
+        self.toast.show_message(f"{ENGINE_NAMES[engine]} {reason} · using {ENGINE_NAMES[nxt]}")
+        self.update_badge()
+        if nxt in ANSWERING:
+            session = getattr(self, nxt)
+            session.hand_over(self.ask.transcript(skip_last=True))
+            session.ask(question, spare)
+        else:
+            self.confirm_handoff(nxt, question, spare)
+
+    def save_session(self, engine: str | None = None) -> None:
+        """After an answer: that engine has now seen the whole conversation, which is saved."""
+        engine = engine if engine in ANSWERING else self.engine()
+        session = getattr(self, engine)
+        session.seen = len(self.ask.turns)
+        self.drop_pending()
+        if self.settings["recent_sessions"] and session.session_id:
             try:
-                sessions.save(self.backend.session_id, self.ask.turns, backend=self.model)
+                sessions.save(session.session_id, self.ask.turns, backend=engine)
             except OSError as e:
                 log.warning("couldn't save the session: %s", e)
+
+    # --- hand-offs: the question goes to Claude Desktop or the browser ----------------------
+
+    def confirm_handoff(self, engine: str, message: str, images: list[str]) -> None:
+        """Leaving the card is never a surprise: one click first (unless you ticked
+        "Don't ask again"). Mid-conversation, the conversation so far goes along."""
+        message = self.with_context(message)
+        if load_state().get("handoff_ok"):
+            self.do_handoff(engine, message, images)
+            return
+        where = "Claude Desktop" if engine == "desktop" else \
+            "Gemini in your browser" if self.model == "gemini" else "claude.ai in your browser"
+        self.handoff_waiting, self.notice_kind = (engine, message, images), "handoff"
+        self.ask.show_notice(
+            f"{self.why_not(self.model)} here. Send this question to {where} instead?",
+            [("Send", lambda: self.answer_handoff(True, engine, message, images)),
+             ("Cancel", lambda: self.answer_handoff(False, engine, message, images))],
+            tick="Don't ask again")
+
+    def with_context(self, message: str) -> str:
+        earlier = self.ask.transcript(skip_last=True)
+        if not earlier:
+            return message
+        # shortcut: only the last 4,000 characters go along; a long conversation loses its start
+        return (f"Our conversation so far, for context:\n\n{earlier[-4000:]}\n\n"
+                f"My question now:\n{message}")
+
+    def answer_handoff(self, send: bool, engine: str, message: str, images: list[str]) -> None:
+        if send and self.ask.notice_ticked():
+            save_state({"handoff_ok": True})
+        self.handoff_waiting, self.notice_kind = None, ""
+        self.ask.hide_notice()
+        if send:
+            self.do_handoff(engine, message, images)
+            return
+        for path in images:
+            discard_attachment(path)
+        self.drop_pending()
+        self.ask.add_text("*Not sent.*")
+        self.ask.finish_turn()
+
+    def cancel_handoff(self) -> None:
+        """Esc, Pause, New or Quit: nothing more is typed, pasted, sent or opened."""
+        self.handoff_gen += 1
+        self.handoff.cancel()
+
+    def do_handoff(self, engine: str, message: str, images: list[str], waited: bool = False,
+                   gen: int | None = None):
+        """Claude Desktop: its pop-up (text) or a new chat (with a screenshot), then Enter; the
+        card says so once it's sent (on_handoff_done). The browser: the question (and first
+        screenshot) on the clipboard, the site opened."""
+        gen = self.handoff_gen if gen is None else gen
+        if gen != self.handoff_gen or self.paused:  # cancelled while Claude was starting
+            for path in images:
+                discard_attachment(path)
+            return
+        if engine == "desktop" and not claude_window():
+            if waited or not start_claude():  # not up in time, or can't start: the browser
+                self.do_handoff("browser", message, images, gen=gen)
+                return
+            self.wait_for_claude(lambda ok: self.do_handoff(
+                "desktop" if ok else "browser", message, images, waited=True, gen=gen), gen)
+            return
+        first = QImage(images[0]) if images else None
+        if first is not None and first.isNull():
+            first = None
+        saved = save_extra_images(images[1:])  # the clipboard (or a chat) takes one
+        for path in images:
+            discard_attachment(path)
+        more = (f" {len(saved)} more screenshot{'s' if len(saved) > 1 else ''} saved to "
+                f"{os.path.dirname(saved[0])}.") if saved else ""
+        if engine == "desktop":
+            self.handoff_note = "Sent to Claude Desktop: the answer appears in the Claude " \
+                                "window." + more
+            if first is None:
+                self.with_popup(lambda: self.type_in_popup(message, gen),
+                                lambda: self.handoff.start(None, message, send=True)
+                                if gen == self.handoff_gen else None)
+            else:
+                self.handoff.start(first, message, send=True)
+            return
+        site = "Gemini" if self.model == "gemini" else "claude.ai"
+        put_on_clipboard(image=first, text=message)
+        QDesktopServices.openUrl(QUrl("https://gemini.google.com/app" if self.model == "gemini"
+                                      else "https://claude.ai/new"))
+        toast = "Copied — paste with Ctrl+V"
+        if first is not None:
+            toast += " (Ctrl+V pastes the screenshot; the question is in the card)"
+        self.toast.show_message(toast + ("." + more if more else ""))
+        # with a screenshot, the question stays in the card for you to copy
+        self.finish_handoff(f"Copied for {site}: paste it with Ctrl+V.{more}",
+                            close=first is None)
+
+    def type_in_popup(self, message: str, gen: int) -> None:
+        """Claude's pop-up has focus: type the question, then Enter once it has landed. Your
+        own unsent draft in the pop-up is never sent along: then a new chat instead."""
+        if gen != self.handoff_gen or self.paused:
+            return
+        try:
+            draft = uia.focused_text()
+        except Exception as e:  # UIA calls cross into Claude's process and can fail
+            log.debug("couldn't read the pop-up: %s", e)
+            draft = "?"
+        if draft.strip():
+            self.handoff.start(None, message, send=True)
+            return
+        text = " ".join(message.split())  # the pop-up is one line
+        type_text(text)
+        QTimer.singleShot(typing_time(text), lambda: self.popup_enter(gen))
+
+    def popup_enter(self, gen: int) -> None:
+        if gen != self.handoff_gen or self.paused:
+            return
+        if not self.watcher.focused():  # never Enter anywhere but Claude's pop-up
+            self.on_handoff_done(False, "Focus left Claude's pop-up before sending.")
+            return
+        press(VK_RETURN)
+        log.info("sent the question to Claude's pop-up")
+        self.on_handoff_done(True, "")
+
+    def wait_for_claude(self, then, gen: int, tries: int = 0) -> None:
+        """Up to ~10 s for Claude Desktop's window after starting it."""
+        if gen != self.handoff_gen or self.paused:
+            then(False)  # do_handoff sees the cancel and stops
+        elif claude_window():
+            then(True)
+        elif tries >= 33:
+            then(False)
+        else:
+            QTimer.singleShot(300, lambda: self.wait_for_claude(then, gen, tries + 1))
+
+    def on_handoff_done(self, ok: bool, message: str) -> None:
+        if ok:
+            self.finish_handoff(self.handoff_note)
+            return
+        self.drop_pending()
+        self.ask.show_error(message + " Your question is still in the card.")
+
+    def finish_handoff(self, note: str, close: bool = True) -> None:
+        self.drop_pending()
+        self.ask.add_text(f"*{note}*")
+        self.ask.finish_turn()
+        if close:  # out of the way of Claude or the browser
+            gen = self.handoff_gen
+            QTimer.singleShot(300, lambda: self.close_ask() if gen == self.handoff_gen else None)
+
+    # --- engine setup ---------------------------------------------------------------------
+
+    def show_engine_setup(self, first: bool = False) -> None:
+        """Which engines work here, with buttons to sign in (or download the local model)."""
+        if self.notice_kind == "handoff":
+            self.hide_notice()  # the question waiting for Send isn't sent
+        if not self.ask.isVisible():
+            self.ask.open()
+        save_state({"setup_seen": True})
+        self.notice_kind, self.setup_first = "setup", first
+        lines = []
+        for engine in ("claude", "gemini", "local", "desktop"):
+            ok, why = self.engines.status.get(engine, (None, "checking…"))
+            mark = "✓" if ok else "…" if ok is None else "✗"
+            lines.append(f"{mark} {ENGINE_NAMES[engine]}" + ("" if ok else f": {why}"))
+        buttons = []
+        for engine, label in (("claude", "Sign in to Claude"), ("gemini", "Sign in to Gemini")):
+            if not self.engines.available(engine) and login_command(engine):
+                buttons.append((label, lambda _=False, e=engine: self.run_setup(e)))
+        model = self.settings["ollama_model"]
+        if (self.settings["local_engine"] and find_ollama()
+                and f"{model} isn't downloaded" == self.engines.reason("local")):
+            buttons.append((f"Download {model}", lambda: self.run_setup("local")))
+        if load_state().get("handoff_ok"):
+            buttons.append(("Ask before hand-offs", self.ask_before_handoffs))
+        buttons.append(("Skip — use fallbacks" if first else "Close", self.close_setup))
+        intro = ("No CLI is signed in on this PC yet. " if first else "") + \
+            "Engines here:\n" + "\n".join(lines)
+        if any(label.startswith("Sign in to Gemini") for label, _ in buttons):
+            intro += "\n(If Gemini's sign-in window doesn't sign you in, run agy on its own.)"
+        self.ask.show_notice(intro, buttons)
+
+    def close_setup(self) -> None:
+        self.hide_notice()
+
+    def ask_before_handoffs(self) -> None:
+        save_state({"handoff_ok": False})
+        self.show_engine_setup(self.setup_first)
+
+    def run_setup(self, engine: str) -> None:
+        """A terminal window signing in (or downloading the model); checked again once it's
+        closed."""
+        command = login_command(engine, self.settings["ollama_model"])
+        if not command:
+            self.toast.show_message(f"{ENGINE_NAMES[engine]} isn't installed on this PC.")
+            return
+        try:
+            self.terminals.append((engine, open_terminal(command)))
+        except OSError as e:
+            log.warning("couldn't open a terminal: %s", e)
+            self.toast.show_message("Couldn't open a terminal window.")
+            return
+        self.terminal_timer.start()
+
+    def poll_terminals(self) -> None:
+        for engine, proc in list(self.terminals):
+            if proc.poll() is not None:
+                self.terminals.remove((engine, proc))
+                self.engines.check(engine)
+        if not self.terminals:
+            self.terminal_timer.stop()
 
     def show_recent(self) -> None:
         menu = QMenu(self.ask)
@@ -605,7 +961,7 @@ class App:
         entries = sessions.load()
         if not entries:
             menu.addAction("No recent conversations yet").setEnabled(False)
-        icons = {m: QIcon(Glyph(m).grab()) for m in ("claude", "gemini")}  # which model had it
+        icons = {m: QIcon(Glyph(m).grab()) for m in ANSWERING}  # which model had it
         for entry in entries:
             icon = icons.get(entry.get("backend"), icons["claude"])
             # one line, and & shown as & rather than turned into a keyboard accelerator
@@ -618,18 +974,27 @@ class App:
         """Reopen a saved conversation: its history in the card, continued by the model that
         had it (--resume for Claude, --conversation for Gemini)."""
         model = entry.get("backend", "claude")
-        if model not in ("claude", "gemini"):
+        if model not in ANSWERING:
             self.toast.show_message("That conversation can't be resumed here.")
             return
+        if model == "local" and "local" not in self.cycle():
+            self.toast.show_message("Turn on local_engine (with Ollama) to continue that one.")
+            return
+        if self.ask.busy:
+            self.toast.show_message("Wait for the answer (or press Esc) first.")
+            return
+        self.hide_notice()
         self.backend.stop()
         if model != self.model:  # before loading: the history renders once, in its colour
             self.model = model  # no hand-over: this conversation is that model's own
             self.ask.set_model(model)
             save_state({"model": model})
-        # the other model's conversation isn't this one: forget it, so switching later hands
+        # the others' conversations aren't this one: forget them, so switching later hands
         # this conversation over instead of mixing it into (and saving over) an old one
-        (self.claude if model == "gemini" else self.gemini).reset(start=False)
-        session = self.backend
+        for other in ANSWERING:
+            if other != model:
+                getattr(self, other).reset(start=False)
+        session = getattr(self, model)
         session.session_id = entry["id"]
         session.fallback, session.handover, session.resume_fallback_pending = "", False, False
         session.seen = len(entry["turns"])
@@ -637,7 +1002,9 @@ class App:
             session.briefed = True  # it had the brief in that conversation already
         self.ask.clear_attachments()
         self.ask.load_conversation(entry["turns"])
-        session.start()
+        self.update_badge()
+        if self.engine() == model:  # else the fallback takes it over with the next question
+            session.start()
         log.info("resumed a recent conversation")
 
     # --- selection and clipboard ------------------------------------------------------
@@ -751,12 +1118,17 @@ class App:
         self.ask.hide_clipboard_offer()
 
     def ask_new(self) -> None:
+        self.cancel_handoff()
+        self.hide_notice()
         self.ask.clear_conversation()
         self.ask.clear_attachments()
+        self.drop_pending()
         clear_attachment_files()
-        idle = self.claude if self.model == "gemini" else self.gemini
-        idle.reset(start=False)  # a new conversation for both models
-        self.backend.reset()
+        active = self.backend
+        for name in ANSWERING:  # a new conversation for every engine
+            if getattr(self, name) is not active:
+                getattr(self, name).reset(start=False)
+        active.reset(start=self.engine() in ANSWERING)
 
     def ask_open_in_claude(self) -> None:
         text = self.ask.transcript()
@@ -976,6 +1348,59 @@ def save_state(changes: dict, path: str | None = None) -> None:
         log.warning("couldn't save the app's state: %s", e)
 
 
+def save_extra_images(paths: list[str]) -> list[str]:
+    """A browser hand-off with several screenshots: the clipboard holds one, so the rest go to
+    Pictures\\Quick Entry Plus (kept: you drag them in yourself)."""
+    if not paths:
+        return []
+    folder = os.path.join(os.path.expanduser("~"), "Pictures", "Quick Entry Plus")
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError as e:  # Controlled Folder Access, say: the hand-off goes on without them
+        log.warning("couldn't make %s: %s", folder, e)
+        return []
+    saved = []
+    for path in paths:
+        target = os.path.join(folder, os.path.basename(path))
+        try:
+            shutil.copyfile(path, target)
+            saved.append(target)
+        except OSError as e:
+            log.warning("couldn't save %s: %s", path, e)
+    return saved
+
+
+def spare_copies(paths: list[str]) -> list[str]:
+    """Copies of a question's screenshots, for one retry with the next engine (the first
+    engine deletes the ones it was given, sent or not)."""
+    copies = []
+    for path in paths:
+        root, ext = os.path.splitext(path)
+        try:
+            shutil.copyfile(path, root + "-retry" + ext)
+            copies.append(root + "-retry" + ext)
+        except OSError as e:
+            log.warning("couldn't keep a copy of %s: %s", path, e)
+    return copies
+
+
+def claude_window() -> bool:
+    """Claude Desktop's main window is up and shown (it stays hidden while Claude starts)."""
+    return any(user32.IsWindowVisible(h) for h in find_windows(is_main_window))
+
+
+def start_claude() -> bool:
+    """Start Claude Desktop: the standalone install if there is one, else the Store app."""
+    local = os.environ.get("LOCALAPPDATA", "")
+    exe = os.path.join(local, "AnthropicClaude", "claude.exe") if local else ""
+    try:
+        os.startfile(exe if exe and os.path.isfile(exe) else CLAUDE_APP)
+        return True
+    except OSError as e:
+        log.warning("couldn't start Claude: %s", e)
+        return False
+
+
 def clear_attachment_files() -> None:
     """Captures are only needed until they are sent: don't keep screenshots around."""
     for name in os.listdir(ATTACHMENTS) if os.path.isdir(ATTACHMENTS) else []:
@@ -1169,8 +1594,11 @@ def main() -> int:
     def quit_app():
         app.keyhook.stop()
         app.session_watch.stop()
+        app.cancel_handoff()
+        app.terminal_timer.stop()
         app.claude.stop()
         app.gemini.stop()
+        app.local.stop()
         app.ask_key.disable()
         app.hotkeys.disable()
         app.watcher.stop()
@@ -1181,13 +1609,15 @@ def main() -> int:
     tray.open_settings.connect(lambda: os.startfile(app.settings.path))
     tray.open_log.connect(lambda: os.startfile(log_path))
     tray.reset_position.connect(app.ask.reset_position)
+    tray.engine_setup.connect(app.show_engine_setup)
     app.claude.account.connect(tray.set_warning)
     tray.quit_requested.connect(quit_app)
     app.settings.start()
     app.apply_settings()
     tray.show()
     app.claude.check_account()  # a sign-in that isn't your Claude account warns in the tray
-    app.set_model(load_state().get("model", "claude"), animate=False)  # the last one used
+    app.engines.check()  # which engines work here, in the background
+    app.set_model(load_state().get("model", "claude"), animate=False, restoring=True)
     log.info("Quick Entry Plus %s running; waiting for Claude's quick entry pop-up",
              __version__)
     return qt.exec()
