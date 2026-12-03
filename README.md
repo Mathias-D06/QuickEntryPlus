@@ -176,7 +176,8 @@ claude.ai sign-in only), Gemini (`agy models`), Local (Ollama, if you turned it 
 Desktop. No API keys are involved anywhere.
 
 If the model you chose can't answer here, the next one that can does: your choice first, then
-**Claude → Gemini → Local → Claude Desktop → your browser**. A small badge on the bar says so
+**Claude → Gemini → Local → Duck.ai (Guest mode) → Claude Desktop → your browser**. A small
+badge on the bar says so
 ("Using Local"); hover it for the reason, click it for **Engine setup**. Your choice (the logo)
 stays as it is, and is used again as soon as it works. If an engine turns out not to be signed in
 while you ask, that question goes once more to the next engine, with the conversation so far
@@ -211,6 +212,32 @@ logo's switch (Claude → Gemini → Local). It has no tools and no memory of it
 carries the conversation so far. It always runs on this PC: an `OLLAMA_HOST` pointing elsewhere
 is ignored, and Ollama's hosted (`-cloud`) models aren't accepted as `ollama_model`. If Ollama is
 installed but not running, Engine setup says so (start the Ollama app).
+
+**Guest mode (Duck.ai)**: when Claude, Gemini and Local can't answer, the card shows
+[Duck.ai](https://duck.ai), DuckDuckGo's free, private AI chat, right inside it. The bar's
+badge and the logo say "Guest · Duck.ai". It works by paste: when you ask in the bar, your
+question (with any selected or clipboard text, and the first screenshot; others are saved to
+`Pictures\Quick Entry Plus`) goes on the clipboard, Duck.ai's panel opens with the keyboard in
+it, and a hint says **Ctrl+V, Enter**. This app never types, clicks, sends or reads anything on
+the page: you paste and send it yourself, and the answer stays in Duck.ai. Mid-conversation,
+the conversation so far goes along on the first paste.
+- Duck.ai's own model picker, image upload and voice chat work in the panel. Voice chat asks
+  once for the microphone (in the card; your answer is remembered, and if you don't answer it
+  asks again next time). Only Duck.ai's own pages can ask; any other site, and any other
+  permission, is refused. Windows must also let desktop apps use the microphone.
+- Its data (your Duck.ai settings and recent chats) lives in its own profile,
+  `%APPDATA%\QuickEntryPlus\webprofile`, never shared with your browser. **Clear Guest data…**
+  in the tray deletes it.
+- Links and pop-ups open in the panel (Back returns), or in your browser with
+  `"guest_links": "browser"`. Duck.ai's own downloads (images it makes) go to your Downloads
+  folder; other sites' downloads aren't saved from the panel.
+- Clicking away doesn't close it (you'll be copying things from other windows): Esc in the bar
+  or its ✕ does. Esc inside the page is Duck.ai's. It stays loaded for 10 minutes after you
+  close it, then frees its memory. **New** opens a new Duck.ai chat.
+- If duck.ai doesn't load (offline or blocked), the panel says so with **Retry**, and a question
+  waiting for it goes on to Claude Desktop or your browser in the card. Esc, New or Pause drop a
+  question still waiting for it. When Claude, Gemini or Local works again, the panel makes way.
+- `"guest_mode": false` turns it off (and its browser engine never starts).
 
 Screenshots, window captures and dictation work whatever engine is (or isn't) available.
 
@@ -313,6 +340,8 @@ soon as you save.
 | `model_toggle_key` | The bar's Claude/Gemini switch (default `Alt+G`, only while the bar has focus), or `""` to turn it off |
 | `local_engine` | `true`/`false` (default `false`): answer with a model on this PC through Ollama |
 | `ollama_model` | The Ollama model for Local (default `gemma3:4b`) |
+| `guest_mode` | Duck.ai in the card when nothing else can answer (default `true`) |
+| `guest_links` | Where Duck.ai's links open: `panel` (default) or `browser` |
 | `popup_shortcut` | Claude's quick entry shortcut, used to reopen the pop-up (after a cancelled screenshot, for example). Change it if you changed Claude's |
 | `hotkeys` | Modifiers `Alt` `Ctrl` `Shift` `Win`, plus `A`–`Z`, `0`–`9`, `Space`, `Tab` or `Enter` (these need at least one modifier), or `F1`–`F24`. `""` turns a hotkey off |
 | `voice_engine` | `whisper` (on this PC) or `windows` (Win+H). An old `gemini` value means `whisper` |
@@ -329,7 +358,8 @@ until you resume. It also discards any recording, cancels a screenshot or paste 
 drops a transcription or selection copy that finishes while paused.
 **Start with Windows**, **Open settings file**, **Open log**, **Reset position** (the answer
 bar back to the top centre, forgetting where you dragged it), **Engine setup…** (which engines
-work here, and buttons to sign in), **Quit**.
+work here, and buttons to sign in), **Clear Guest data…** (deletes Duck.ai's profile, after
+asking), **Quit**.
 
 Log: `%APPDATA%\QuickEntryPlus\qeplus.log` (1 MB, 3 old copies kept). Unexpected errors are
 logged and shown as a small message; they never crash the app.
@@ -362,9 +392,10 @@ py -3.12 -m venv .venv
 powershell -ExecutionPolicy Bypass -File packaging\build.ps1   # dist\QuickEntryPlus.exe
 ```
 
-`build.ps1` regenerates the icon, builds a single windowed exe with PyInstaller (version info
-from `packaging\version_info.txt`), then runs the exe's `--selftest` and fails if any check
-fails. The self-test also confirms that Claude's pop-up window is still recognised when Claude is
+`build.ps1` regenerates the icon, builds a single windowed exe with PyInstaller from
+`packaging\QuickEntryPlus.spec` (version info from `packaging\version_info.txt`; the spec also
+leaves out what QtWebEngine drags in but this app never uses), then runs the exe's `--selftest`
+and fails if any check fails, including Guest mode's browser engine rendering a page. The self-test also confirms that Claude's pop-up window is still recognised when Claude is
 running, so a Claude update that changes the pop-up shows up at build time.
 
 Self-checks (each runs on its own; input is mocked wherever something would be typed or sent):
@@ -383,6 +414,8 @@ Self-checks (each runs on its own; input is mocked wherever something would be t
 .venv\Scripts\python tests\check_models.py     # Claude / Gemini switching (fake agy, no network)
 .venv\Scripts\python tests\check_agy_live.py   # real agy: answers, sees a screenshot, refuses commands/writes/web
 .venv\Scripts\python tests\check_engines.py    # engine checks, fallbacks, hand-offs, setup, Local (all mocked)
+.venv\Scripts\python tests\check_guest.py      # Guest mode against a local test page (nothing sent)
+.venv\Scripts\python tests\check_no_script.py  # nothing scripts or reads Duck.ai's page
 .venv\Scripts\python tests\check_claude_cli.py # real Claude Code: stream, follow-up, resume, no orphans
 .venv\Scripts\python tests\check_keys.py       # push-to-talk and double-tap logic, the real hook
 .venv\Scripts\python tests\check_sessions.py   # recent sessions, including a real resume

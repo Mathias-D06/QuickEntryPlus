@@ -22,12 +22,16 @@ from .agy_cli import find_agy
 from .claude_cli import account_problem, auth_status, cli_env, find_cli
 
 ANSWERING = ("claude", "gemini", "local")   # the logo's cycle, in this order
-HANDOFFS = ("desktop", "browser")
-NAMES = {"claude": "Claude", "gemini": "Gemini", "local": "Local", "desktop": "Claude Desktop",
-         "browser": "the browser"}
+# the question leaves the card's own answers: Duck.ai's panel (Guest mode, by paste), then
+# Claude Desktop, then the browser
+HANDOFFS = ("duck", "desktop", "browser")
+NAMES = {"claude": "Claude", "gemini": "Gemini", "local": "Local", "duck": "Duck.ai",
+         "desktop": "Claude Desktop", "browser": "the browser"}
 LOCAL_MODEL = "gemma3:4b"  # ~3 GB, runs on a laptop CPU or GPU, reads screenshots
-# before a check has finished: try the CLIs (a failure then falls back), but never Local
-UNCHECKED = {"claude": True, "gemini": True, "local": False, "desktop": True, "browser": True}
+# before a check has finished: try the CLIs (a failure then falls back), but never Local; Duck.ai
+# is set by the app (guest_mode, and whether duck.ai loads)
+UNCHECKED = {"claude": True, "gemini": True, "local": False, "duck": True, "desktop": True,
+             "browser": True}
 log = logging.getLogger(__name__)
 
 
@@ -195,6 +199,12 @@ class Engines(QObject):
             log.info("engine %s: %s", engine, "available" if ok else reason)
         self.status[engine] = (ok, reason)
         self.changed.emit()
+
+    def set_status(self, engine: str, ok: bool, reason: str = "") -> None:
+        """For what the app knows itself (Duck.ai: guest_mode, and whether duck.ai loads)."""
+        if self.status.get(engine) != (ok, reason):
+            self.status[engine] = (ok, reason)
+            self.changed.emit()
 
     def available(self, engine: str) -> bool:
         return self.status.get(engine, (UNCHECKED[engine], ""))[0]

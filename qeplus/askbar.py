@@ -104,14 +104,26 @@ class SafeTextBrowser(QTextBrowser):
 
 GEMINI_ACCENT, GEMINI_ACCENT_2 = QColor("#5b8def"), QColor("#a17ef0")  # blue, then violet
 LOCAL_ACCENT = QColor("#6fbf73")  # green: on this PC
-ACCENTS = {"claude": ACCENT, "gemini": GEMINI_ACCENT, "local": LOCAL_ACCENT}
-NAMES = {"claude": "Claude", "gemini": "Gemini 4 Hydrogen", "local": "Local"}
+DUCK_ACCENT = QColor("#de5833")   # DuckDuckGo orange: Guest mode
+ACCENTS = {"claude": ACCENT, "gemini": GEMINI_ACCENT, "local": LOCAL_ACCENT, "duck": DUCK_ACCENT}
+NAMES = {"claude": "Claude", "gemini": "Gemini 4 Hydrogen", "local": "Local", "duck": "Duck.ai"}
+duck_icon: list = [None]  # the icon duck.ai itself serves (a QIcon), once the page has loaded
 
 
 def paint_mark(p: QPainter, model: str, c: float = 12.0) -> None:
     """Our own marks, not the companies' logos: a clay asterisk (Claude), a blue-violet
-    four-point sparkle (Gemini) or a green chip (Local), centred on (c, c) in a 24-unit box."""
+    four-point sparkle (Gemini) or a green chip (Local), centred on (c, c) in a 24-unit box.
+    Duck.ai (Guest mode) shows the icon its site serves, or a plain orange disc until then."""
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if model == "duck":
+        icon = duck_icon[0]
+        if icon is not None and not icon.isNull():
+            p.drawPixmap(QRectF(c - 9, c - 9, 18, 18).toRect(), icon.pixmap(36, 36))
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(DUCK_ACCENT)
+            p.drawEllipse(QPointF(c, c), 8, 8)
+        return
     if model == "local":  # a chip: on this PC
         pen = QPen(LOCAL_ACCENT, 2)
         p.setPen(pen)
@@ -586,6 +598,7 @@ class AskWindow(QWidget):
         self.notice_col.setSpacing(8)
         self.notice.hide()
         col.addWidget(self.notice)
+        self.guest: QWidget | None = None  # Duck.ai's panel (Guest mode), added by the app
         self.view = SafeTextBrowser()
         self.view.setOpenLinks(False)
         self.view.anchorClicked.connect(self._link)
@@ -609,8 +622,10 @@ class AskWindow(QWidget):
         self.hint.setMaximumWidth(WIDTH - 220)
         foot.addWidget(self.hint)
         foot.addStretch(1)
+        self.foot_buttons: dict[str, QPushButton] = {}
         for text, signal in (("New", self.new_requested), ("Open in Claude", self.open_in_claude)):
             btn = QPushButton(text)
+            self.foot_buttons[text] = btn
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setStyleSheet(f"QPushButton {{ color: {TEXT}; background: rgba(255,255,255,14);"
                               f" border: 1px solid rgba(255,255,255,22); border-radius: 8px;"
@@ -704,10 +719,40 @@ class AskWindow(QWidget):
         if self.notice.isHidden():
             return
         self.notice.hide()
-        if not self.turns:
+        if not self.turns and not self.guest_shown():
             self._hide_card()
         else:
             self._fit()
+
+    # --- Guest mode: Duck.ai's panel in the card ------------------------------------------------
+
+    def set_guest(self, panel: QWidget) -> None:
+        """The app's Duck.ai panel: it takes the answer area's place while it's shown."""
+        self.guest = panel
+        panel.hide()
+        self.card.layout().insertWidget(1, panel)  # below the notice, above the answers
+
+    def guest_shown(self) -> bool:
+        return self.guest is not None and not self.guest.isHidden()
+
+    def show_guest(self) -> None:
+        self.guest.show()
+        self._show_card()
+        self._fit()
+
+    def hide_guest(self) -> None:
+        if not self.guest_shown():
+            return
+        self.guest.hide()
+        if not self.turns and self.notice.isHidden():
+            self._hide_card()
+        else:
+            self._fit()
+
+    def set_guest_mode(self, on: bool, recent: bool) -> None:
+        """Guest mode: no Open in Claude or Recent (nothing of ours to resume or copy)."""
+        self.foot_buttons["Open in Claude"].setVisible(not on)
+        self.recent.setVisible(recent and not on)
 
     # --- which model answers ---------------------------------------------------------------
 
@@ -994,6 +1039,8 @@ class AskWindow(QWidget):
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key.Key_Escape:
+            if self.guest_shown() and self.guest.has_focus_inside():
+                return  # Esc in the page is Duck.ai's (its menus), not ours
             self.closed.emit()
         else:
             super().keyPressEvent(e)
@@ -1004,6 +1051,7 @@ class AskWindow(QWidget):
         if (e.type() == e.Type.ActivationChange and not self.isActiveWindow()
                 and not self.turns and not self.attachments and not self.context
                 and self.notice.isHidden()  # Engine setup stays while you sign in elsewhere
+                and not self.guest_shown()  # you go elsewhere to copy things for Duck.ai
                 and self.isVisible()):
             QTimer.singleShot(0, lambda: None if self.isActiveWindow() else self.closed.emit())
         super().changeEvent(e)
@@ -1109,7 +1157,10 @@ class AskWindow(QWidget):
     def clear_conversation(self) -> None:
         self.turns, self.busy = [], False
         self.thinking.stop()
-        self._hide_card()
+        if self.guest_shown():
+            self._render()
+        else:
+            self._hide_card()
         self.input.setFocus()
 
     def transcript(self, skip_last: bool = False) -> str:
@@ -1172,7 +1223,8 @@ class AskWindow(QWidget):
         if screen is None:
             return  # no screen at all (between monitor changes): fit on the next render
         if not self.card.isHidden():
-            self.view.setVisible(bool(self.turns))  # just the notice: no empty answer area
+            guest = self.guest_shown()  # Duck.ai's panel in place of the answers
+            self.view.setVisible(bool(self.turns) and not guest)  # just the notice: no answers
             self.layout().activate()  # a card that just appeared has no width yet to wrap to
             area = screen.availableGeometry()
             doc = self.view.document()
@@ -1185,6 +1237,10 @@ class AskWindow(QWidget):
             chrome = m.top() + m.bottom() + col.spacing() + self.foot.sizeHint().height()
             if not self.notice.isHidden():
                 chrome += self.notice.sizeHint().height() + col.spacing()
+            if guest:  # the full height: Duck.ai scrolls inside itself
+                self.guest.setFixedHeight(max(240, cap - chrome))
+                self._place()
+                return
             target = max(60, min(int(doc.size().height()) + 8, cap - chrome))
             if instant or self.fresh_card or not self.isVisible():
                 self.fresh_card = False

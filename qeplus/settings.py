@@ -42,10 +42,13 @@ DEFAULTS = {
     "model_toggle_key": "Alt+G",  # in the bar: switch Claude / Gemini (like the logo); "" = off
     "local_engine": False,       # answer with a model on this PC through Ollama (free, offline)
     "ollama_model": "gemma3:4b",  # small, runs on a laptop CPU or GPU, reads screenshots
+    "guest_mode": True,          # Duck.ai in the card when nothing else can answer here
+    "guest_links": "panel",      # Duck.ai's links open in: panel | browser (your default one)
 }
 CHOICES = {"toolbar_position": ("auto", "right", "below"), "voice_engine": ("whisper", "windows"),
            "whisper_model": MODELS, "double_tap_key": ("Ctrl", "Alt"),
-           "hydrogen_level": ("low", "medium", "high", "xhigh")}
+           "hydrogen_level": ("low", "medium", "high", "xhigh"),
+           "guest_links": ("panel", "browser")}
 # "" turns these off (model_toggle_key is only active in the Plus bar, never registered globally)
 OPTIONAL_HOTKEYS = ("open_claude_hotkey", "ask_selection_hotkey", "model_toggle_key")
 log = logging.getLogger(__name__)

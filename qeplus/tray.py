@@ -87,6 +87,7 @@ class Tray(QSystemTrayIcon):
     open_log = Signal()
     reset_position = Signal()  # the answer bar back to its default place
     engine_setup = Signal()    # which engines work here, and how to sign in
+    clear_guest = Signal()     # delete Duck.ai's profile (Guest mode), after asking
     quit_requested = Signal()
 
     def __init__(self):
@@ -106,6 +107,7 @@ class Tray(QSystemTrayIcon):
         menu.addAction("Open log", self.open_log.emit)
         menu.addAction("Reset position", self.reset_position.emit)
         menu.addAction("Engine setup…", self.engine_setup.emit)
+        menu.addAction("Clear Guest data…", self.clear_guest.emit)
         menu.addSeparator()
         menu.addAction("Quit", self.quit_requested.emit)
         self.menu = menu  # keep a reference: the tray doesn't own it

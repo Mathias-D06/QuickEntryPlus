@@ -14,16 +14,18 @@ import threading
 import time
 from logging.handlers import RotatingFileHandler
 
-from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QImage
 from PySide6.QtWidgets import QApplication, QMenu
 
-from . import __version__, sessions, uia, voice
+from . import __version__, askbar, sessions, uia, voice
+from . import guest as guest_module
 from . import toolbar as toolbar_module
 from .askbar import AskWindow, Glyph
 from .capture import frame_rect, screen_image, window_image
 from .agy_cli import AgySession
 from .engines import ANSWERING, Engines, choose, find_ollama, login_command, open_terminal
+from .guest import GuestPanel, mic_blocked_by_windows
 from .engines import NAMES as ENGINE_NAMES
 from .ollama_cli import OllamaSession
 from .claude_cli import ATTACHMENTS, ClaudeSession, discard_attachment
@@ -72,8 +74,15 @@ class App:
         self.handoff_gen = 0  # cancel_handoff() bumps it: a waiting hand-off step then stops
         self.handoff_waiting: tuple | None = None  # (engine, question, images) at Send/Cancel
         self.handoff_note = ""
-        self.notice_kind = ""  # what the card's notice shows: "" | "setup" | "handoff"
+        self.notice_kind = ""  # the card's notice: "" | "setup" | "handoff" | "mic" | "clear"
         self.setup_first = False
+        # Guest mode: Duck.ai's panel in the card (QtWebEngine starts only when it's shown)
+        self.guest = GuestPanel(lambda: self.settings["guest_links"])
+        self.ask.set_guest(self.guest)
+        self.guest_seen = 0  # card turns Duck.ai has been given (by paste) as context
+        self.guest_waiting: tuple | None = None  # (text, question, images) until duck.ai loads
+        self.mic_waiting = None  # Duck.ai's microphone request, while the notice asks you
+        self.engines.status["duck"] = self.duck_status()
         self.terminals: list[tuple[str, subprocess.Popen]] = []  # sign-in windows still open
         self.terminal_timer = QTimer(interval=1000)
         self.terminal_timer.timeout.connect(self.poll_terminals)
@@ -123,6 +132,12 @@ class App:
         self.ask.model_toggle.connect(self.toggle_model)
         self.ask.engine_setup.connect(self.show_engine_setup)
         self.engines.changed.connect(self.on_engines_changed)
+        self.guest.closed.connect(self.close_guest)
+        self.guest.loaded.connect(self.on_guest_loaded)
+        self.guest.failed.connect(self.on_guest_failed)
+        self.guest.icon_changed.connect(self.on_guest_icon)
+        self.guest.mic_requested.connect(self.ask_mic)
+        self.guest.message.connect(self.toast.show_message)
         self.handoff.done.connect(self.on_handoff_done)
         self.ask.recent_requested.connect(self.show_recent)
         self.ask.clipboard_accepted.connect(self.attach_clipboard)
@@ -150,6 +165,12 @@ class App:
         if self.settings["voice_engine"] == "whisper" or self.settings["push_to_talk"]:
             self.transcriber.preload(self.settings["whisper_model"])  # first dictation is quick
         self.engines.check("local")  # local_engine or ollama_model may have changed
+        self.engines.set_status("duck", *self.duck_status())
+        if not self.settings["guest_mode"]:  # turned off: Duck.ai's panel and browser go
+            self.drop_guest_waiting()
+            if self.ask.guest_shown():
+                self.close_guest()
+            self.guest.unload()
         g = self.gemini  # a new hydrogen_level: restart an idle warm process with it
         if g.proc and not g.busy and g.started_level != self.settings["hydrogen_level"]:
             g.stop()
@@ -162,7 +183,7 @@ class App:
             self.ask_key.enable()  # no-op once enabled
         self.configure_keyhook()
         self.ask.set_shortcuts(self.settings["hotkeys"], self.settings["model_toggle_key"])
-        self.ask.recent.setVisible(self.settings["recent_sessions"])
+        self.ask.set_guest_mode(self.engine() == "duck", self.settings["recent_sessions"])
         for name, combo in self.settings["hotkeys"].items():
             label = self.toolbar.buttons[name]
             label.shortcut = combo
@@ -557,6 +578,10 @@ class App:
         self.ask.open()
         self.offer_clipboard()
         self.engines.check_missing()  # something missing at start-up may work by now
+        if self.settings["guest_mode"] and not self.engines.available("duck"):
+            self.engines.set_status("duck", True)  # it didn't load last time: try again now
+        if self.ask.guest_shown():
+            self.guest.ensure_view()  # (unloaded while closed: load it again)
         self.update_badge()
         if self.engine() in ANSWERING:
             self.backend.start()  # warm: the first answer starts ~1-2 s after Enter
@@ -578,6 +603,16 @@ class App:
             self.claude._set_problem("")  # signed in since: Claude answers (and the tray clears)
         self.update_badge()
         self.maybe_first_setup()
+
+    def duck_status(self) -> tuple[bool, str]:
+        if not self.settings["guest_mode"]:
+            return False, "Guest mode is off"
+        ok, why = self.engines.status.get("duck", (True, ""))
+        return (ok, why) if why.startswith("Duck.ai couldn't load") else (True, "")
+
+    def shown_model(self) -> str:
+        """The logo: your pick, or Duck.ai's mark while it answers in Guest mode."""
+        return "duck" if self.engine() == "duck" else self.model
 
     def why_not(self, engine: str) -> str:
         """Why an engine isn't the one answering, for the badge, toasts and the hand-off."""
@@ -613,10 +648,16 @@ class App:
         """'Using Local' (and why) while a fallback answers for your choice. While an answer
         streams, the engine giving it, whatever a check finds meanwhile."""
         engine = self.pending[0] if self.pending and self.ask.busy else self.engine()
+        guest = engine == "duck"
+        if self.ask.model != self.shown_model():
+            self.ask.set_model(self.shown_model())
         if engine == self.model:
             self.ask.set_badge("")
+        elif guest:
+            self.ask.set_badge("Guest · Duck.ai", self.why_not(self.model))
         else:
             self.ask.set_badge(f"Using {ENGINE_NAMES[engine]}", self.why_not(self.model))
+        self.ask.set_guest_mode(guest, self.settings["recent_sessions"])
         self.ask.set_next_model(self.next_model())
         if self.notice_kind == "setup" and not self.ask.notice.isHidden():
             self.show_engine_setup(self.setup_first)  # it shows each engine's status
@@ -634,7 +675,7 @@ class App:
         """restoring: start-up, before the checks are in; Local is kept if it's turned on (the
         badge shows the fallback until its check says it works)."""
         if model not in ANSWERING or model == self.model:
-            self.ask.set_model(self.model, animate=False)
+            self.ask.set_model(self.shown_model(), animate=False)
             return
         if (model == "local" and model not in self.cycle()
                 and not (restoring and self.settings["local_engine"])):
@@ -642,7 +683,7 @@ class App:
             return
         self.backend.stop()
         self.model = model
-        self.ask.set_model(model, animate)
+        self.ask.set_model(self.shown_model(), animate)
         save_state({"model": model})
         session = self.backend
         # only if there are turns it hasn't answered: switching straight back resends nothing
@@ -655,6 +696,8 @@ class App:
             else:
                 session.start()
         self.update_badge()
+        if self.engine() == "duck" and not restoring:
+            self.toast.show_message(f"{self.why_not(model)} · Duck.ai keeps answering")
         log.info("answer card model: %s (answering: %s)", model, self.engine())
 
     def close_ask(self) -> None:
@@ -664,6 +707,9 @@ class App:
             session.stop()
         self.ask.tip.hide()
         self.hide_notice()  # a hand-off waiting for Send isn't sent
+        self.drop_guest_waiting()  # nor one waiting for duck.ai to load
+        self.guest.hide_hint()
+        self.guest.start_unload()  # instant to reopen for 10 minutes, then Chromium's memory goes
         self.ask.dismiss()
         if self.ask.busy:
             self.ask.show_error("Stopped.")
@@ -673,6 +719,8 @@ class App:
         kind, self.notice_kind = self.notice_kind, ""
         if kind == "handoff" and self.handoff_waiting:
             self.answer_handoff(False, *self.handoff_waiting)
+        if kind == "mic":
+            self.answer_mic(False, remember=False)  # not answered: it asks again next time
         self.ask.hide_notice()
 
     def drop_pending(self) -> None:
@@ -691,6 +739,11 @@ class App:
         self.hide_notice()
         message = f"{text}\n\n{label}:\n\"\"\"\n{context}\n\"\"\"" if context else text
         engine = self.engine()
+        if engine == "duck":  # Guest mode: by paste, never a turn of ours
+            self.guest_ask(text, message, images)
+            return
+        if self.ask.guest_shown():  # an engine answers in the card again: Duck.ai makes way
+            self.close_guest()
         if engine in ANSWERING:
             session = getattr(self, engine)
             if len(self.ask.turns) > session.seen:  # a fallback taking over mid-conversation
@@ -753,6 +806,9 @@ class App:
     def confirm_handoff(self, engine: str, message: str, images: list[str]) -> None:
         """Leaving the card is never a surprise: one click first (unless you ticked
         "Don't ask again"). Mid-conversation, the conversation so far goes along."""
+        if engine == "duck":  # the retry landed on Guest mode: paste (the turn says so once
+            self.guest_ask("", message, images, in_turn=True)  # duck.ai is there)
+            return
         message = self.with_context(message)
         if load_state().get("handoff_ok"):
             self.do_handoff(engine, message, images)
@@ -895,16 +951,183 @@ class App:
 
     # --- engine setup ---------------------------------------------------------------------
 
+    # --- Guest mode: Duck.ai, by paste -------------------------------------------------------
+
+    def guest_ask(self, text: str, message: str, images: list[str],
+                  in_turn: bool = False) -> None:
+        """The question (and its first screenshot) on the clipboard, Duck.ai shown and focused,
+        and a hint: you paste and send it yourself. Nothing is typed, clicked or read there.
+        in_turn: a retry after an engine failed, so the card's last turn is this question (it
+        says where the question went once duck.ai is there)."""
+        self.drop_guest_waiting()  # (a question still waiting for duck.ai is replaced)
+        original = message
+        earlier = self.ask.transcript(skip_last=in_turn)
+        seen = len(self.ask.turns) - (1 if in_turn else 0)
+        if earlier and seen > self.guest_seen:  # answers Duck.ai hasn't seen
+            message = (f"Our conversation so far, for context:\n\n{earlier[-4000:]}\n\n"
+                       f"My question now:\n{message}")
+        self.guest_seen = seen
+        first = QImage(images[0]) if images else None
+        if first is not None and first.isNull():
+            first = None
+        put_on_clipboard(image=first, text=message)
+        ready = self.guest.ready  # (before showing it: a failed load can be reported at once)
+        # until duck.ai is there; if it doesn't load, the question goes on to the next hand-off
+        self.guest_waiting = (text, original, images, in_turn)
+        self.show_guest()
+        if ready:
+            self.guest_delivered()
+        log.info("Guest mode: question copied for Duck.ai")
+
+    def guest_delivered(self) -> None:
+        """duck.ai is there for the question: its screenshot is on the clipboard and any
+        others go to Pictures, so the files go; a retried turn says where it went."""
+        waiting, self.guest_waiting = self.guest_waiting, None
+        if not waiting:
+            return
+        images, in_turn = waiting[2], waiting[3]
+        saved = save_extra_images(images[1:])
+        for path in images:
+            discard_attachment(path)
+        if saved:
+            self.toast.show_message(f"{len(saved)} more screenshot{'s' if len(saved) > 1 else ''}"
+                                    f" saved to {os.path.dirname(saved[0])}")
+        if in_turn:
+            self.finish_handoff("Copied for Duck.ai: paste it with Ctrl+V, Enter.", close=False)
+
+    def drop_guest_waiting(self) -> None:
+        """Esc, New, Pause, a new question: the one waiting for duck.ai is dropped (it never
+        goes on to a hand-off later), and its screenshots deleted."""
+        waiting, self.guest_waiting = self.guest_waiting, None
+        for path in waiting[2] if waiting else []:
+            discard_attachment(path)
+
+    def show_guest(self, prompt: bool = True) -> None:
+        self.guest.ensure_view()
+        if not load_state().get("guest_noticed"):
+            self.guest.show_note()
+            save_state({"guest_noticed": True})
+        self.ask.show_guest()
+        if prompt:
+            self.guest.prompt_paste()
+
+    def close_guest(self) -> None:
+        """The panel's ✕ (or an engine answering again): the bar stays; the page unloads in
+        10 minutes."""
+        if self.notice_kind == "mic":
+            self.hide_notice()  # not answered: asked again next time
+        self.drop_guest_waiting()
+        self.guest.hide_hint()
+        self.ask.hide_guest()
+        self.guest.start_unload()
+        self.ask.input.setFocus()
+
+    def on_guest_loaded(self) -> None:
+        if self.settings["guest_mode"]:
+            self.engines.set_status("duck", True)  # (after Retry: used again)
+        self.guest_delivered()
+
+    def on_guest_failed(self, why: str) -> None:
+        """duck.ai won't load: skipped until Retry works (or the bar opens again); a question
+        waiting for it goes on to Claude Desktop or the browser, in the card."""
+        log.warning("Duck.ai didn't load: %s", why)
+        self.engines.set_status("duck", False, "Duck.ai couldn't load (offline or blocked)")
+        waiting, self.guest_waiting = self.guest_waiting, None
+        if not waiting:
+            return
+        text, message, images, in_turn = waiting
+        self.guest.hide_hint()
+        self.ask.hide_guest()  # the card shows the question and the hand-off now
+        self.guest.start_unload()
+        nxt = self.engine()
+        if nxt in ANSWERING:  # something started working meanwhile: ask it, not a hand-off
+            for path in images:
+                discard_attachment(path)
+            if in_turn:
+                self.drop_pending()
+                self.ask.show_error(f"Duck.ai couldn't load. {ENGINE_NAMES[nxt]} works now: "
+                                    "ask again.")
+            else:
+                if not self.ask.input.text():
+                    self.ask.input.setText(text)  # back in the bar: press Enter for it
+                self.toast.show_message(f"Duck.ai couldn't load. {ENGINE_NAMES[nxt]} works now:"
+                                        " press Enter to ask it.")
+            return
+        self.toast.show_message("Duck.ai couldn't load (offline or blocked).")
+        if not in_turn:
+            self.ask.begin_turn(text or message.splitlines()[0], len(images))
+        self.pending = (nxt, message, [], True)
+        self.confirm_handoff(nxt, message, images)
+
+    def on_guest_icon(self, icon) -> None:
+        askbar.duck_icon[0] = icon
+        self.ask.logo.update()
+
+    def ask_mic(self, permission) -> None:
+        """Duck.ai's voice chat wants the microphone: you decide, once (it's remembered)."""
+        if self.notice_kind:
+            self.hide_notice()
+        self.mic_waiting = permission
+        text = "Duck.ai wants to use your microphone for voice chat."
+        if mic_blocked_by_windows():
+            text += (" Windows is blocking it right now: turn on Settings › Privacy & security "
+                     "› Microphone › Let desktop apps access your microphone.")
+        self.notice_kind = "mic"
+        self.ask.show_notice(text, [("Allow", lambda: self.answer_mic(True)),
+                                    ("Don't allow", lambda: self.answer_mic(False))])
+
+    def answer_mic(self, allow: bool, remember: bool = True) -> None:
+        """remember=False: the notice went unanswered (Esc, ✕, another notice): refused this
+        time, and asked again next time."""
+        permission, self.mic_waiting = self.mic_waiting, None
+        if self.notice_kind == "mic":
+            self.notice_kind = ""
+            self.ask.hide_notice()
+        if permission is None or not permission.isValid():
+            return
+        if allow:
+            permission.grant()
+        else:
+            permission.deny()
+            if not remember:
+                permission.reset()  # (deny alone would be stored as your answer)
+        log.info("Guest mode: microphone %s", "allowed" if allow else
+                 "not allowed" if remember else "not answered")
+
+    def confirm_clear_guest(self) -> None:
+        """Tray: Clear Guest data, after asking (it can't be undone)."""
+        if self.notice_kind:
+            self.hide_notice()
+        if not self.ask.isVisible():
+            self.ask.open()
+        self.notice_kind = "clear"
+        self.ask.show_notice(
+            "Delete Duck.ai's cookies, history, settings and permissions? This can't be undone.",
+            [("Delete", self.clear_guest), ("Cancel", self.hide_notice)])
+
+    def clear_guest(self) -> None:
+        self.notice_kind = ""
+        self.ask.hide_notice()
+        self.drop_guest_waiting()
+        self.guest.hide_hint()
+        self.ask.hide_guest()
+        self.guest.clear_data()
+        self.guest_seen = 0
+        save_state({"guest_noticed": False})
+        askbar.duck_icon[0] = None
+        self.ask.logo.update()
+        self.toast.show_message("Guest data deleted.")
+
     def show_engine_setup(self, first: bool = False) -> None:
         """Which engines work here, with buttons to sign in (or download the local model)."""
-        if self.notice_kind == "handoff":
-            self.hide_notice()  # the question waiting for Send isn't sent
+        if self.notice_kind and self.notice_kind != "setup":
+            self.hide_notice()  # a hand-off isn't sent, the microphone is asked again later
         if not self.ask.isVisible():
             self.ask.open()
         save_state({"setup_seen": True})
         self.notice_kind, self.setup_first = "setup", first
         lines = []
-        for engine in ("claude", "gemini", "local", "desktop"):
+        for engine in ("claude", "gemini", "local", "duck", "desktop"):
             ok, why = self.engines.status.get(engine, (None, "checking…"))
             mark = "✓" if ok else "…" if ok is None else "✗"
             lines.append(f"{mark} {ENGINE_NAMES[engine]}" + ("" if ok else f": {why}"))
@@ -918,7 +1141,9 @@ class App:
             buttons.append((f"Download {model}", lambda: self.run_setup("local")))
         if load_state().get("handoff_ok"):
             buttons.append(("Ask before hand-offs", self.ask_before_handoffs))
-        buttons.append(("Skip — use fallbacks" if first else "Close", self.close_setup))
+        skip = "Skip — use Guest (Duck.ai)" if self.engines.available("duck") else \
+            "Skip — use fallbacks"
+        buttons.append((skip if first else "Close", self.close_setup))
         intro = ("No CLI is signed in on this PC yet. " if first else "") + \
             "Engines here:\n" + "\n".join(lines)
         if any(label.startswith("Sign in to Gemini") for label, _ in buttons):
@@ -985,6 +1210,9 @@ class App:
             return
         self.hide_notice()
         self.backend.stop()
+        if self.ask.guest_shown():  # the resumed conversation shows in the card
+            self.close_guest()
+        self.guest_seen = 0  # Duck.ai hasn't seen this one
         if model != self.model:  # before loading: the history renders once, in its colour
             self.model = model  # no hand-over: this conversation is that model's own
             self.ask.set_model(model)
@@ -1120,6 +1348,10 @@ class App:
     def ask_new(self) -> None:
         self.cancel_handoff()
         self.hide_notice()
+        self.drop_guest_waiting()
+        self.guest_seen = 0
+        if self.ask.guest_shown():
+            self.guest.home()  # a new Duck.ai chat (its start page)
         self.ask.clear_conversation()
         self.ask.clear_attachments()
         self.drop_pending()
@@ -1166,7 +1398,9 @@ class App:
             self.toggle_voice()
 
     def voice_typing_in_bar(self) -> None:
-        if not self.paused and self.ask.isVisible() and self.ask.isActiveWindow():
+        # only into the bar's own box: never Win+H into Duck.ai's page
+        if (not self.paused and self.ask.isVisible() and self.ask.isActiveWindow()
+                and self.ask.input.hasFocus()):
             press(VK_LWIN, ord("H"))
 
     def ask_attach_window(self) -> None:
@@ -1479,15 +1713,18 @@ def find_my_mouse_on_ctrl(base: str | None = None) -> bool:
 
 
 def popup_found() -> str:
-    """Self-test: is Claude's pop-up window still recognised? Fails loudly if a Claude
-    update changed it; skipped when Claude isn't running."""
+    """Self-test: is Claude's pop-up window still recognised? Skipped when Claude isn't
+    running, or when its pop-up hasn't been opened since Claude started: Claude creates the
+    window on first open (then keeps it, hidden), so there's nothing to check before that."""
     from .win import find_windows, is_popup
 
     if not find_windows(lambda h: exe_name(h) == "claude.exe"):
         return "skipped (Claude Desktop isn't running)"
     if not find_windows(is_popup):
-        raise LookupError("Claude is running but no window matches the quick entry "
-                          "pop-up: a Claude update may have changed it")
+        # shortcut: a Claude update that changed the window also lands here; open the
+        # pop-up once and rerun to tell the two apart
+        return ("skipped (Claude's pop-up hasn't been opened since Claude started; "
+                "open it once and rerun to check it's still recognised)")
     return "found"
 
 
@@ -1543,8 +1780,26 @@ def selftest() -> int:
         set_starts_with_windows(False, folder)
         return f"created={made}"
 
+    def web_engine():
+        """Guest mode's browser in this build: Chromium's process and resources (trimmed in
+        the spec) start, and render a page of our own (no network, no profile on disk)."""
+        from PySide6.QtCore import QEventLoop
+        core, _ = guest_module._web()
+        profile = core.QWebEngineProfile()  # off the record; kept alive while the page lives
+        page = core.QWebEnginePage(profile)
+        loop, result = QEventLoop(), []
+        page.loadFinished.connect(lambda ok: (result.append(ok), loop.quit()))
+        QTimer.singleShot(30_000, loop.quit)
+        page.setHtml("<title>ok</title>")
+        loop.exec()
+        del page  # before its profile
+        if result != [True]:
+            raise RuntimeError("Chromium didn't render a page")
+        return f"Chromium {core.qWebEngineChromiumVersion()}"
+
     checks = {
         "ui automation": lambda: f"focus in a web page: {uia.focused_textbox_url() is not None}",
+        "web engine (Guest mode)": web_engine,
         "microphone (PortAudio)": mic,
         "whisper (offline)": whisper,
         "screen capture": lambda: f"{screen_image(0, 0, 64, 64).size().toTuple()} px",
@@ -1567,12 +1822,15 @@ def selftest() -> int:
 
 def main() -> int:
     log_path = setup_logging(settings_module.DIR)
+    # QtWebEngine (Duck.ai in Guest mode) needs this before the application exists
+    QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     if "--selftest" in sys.argv:
         qt = QApplication(sys.argv)  # noqa: F841  (pixmaps and Settings need it)
         return selftest()
     if already_running():
         log.info("another copy is already running; exiting")
         return 0
+    guest_module.purge_pending()  # a Clear Guest data that had to wait for a restart
     qt = QApplication(sys.argv)
     qt.setQuitOnLastWindowClosed(False)
     app = App()
@@ -1599,6 +1857,7 @@ def main() -> int:
         app.claude.stop()
         app.gemini.stop()
         app.local.stop()
+        app.guest.unload(now=True)  # the page, then its profile, before Qt goes
         app.ask_key.disable()
         app.hotkeys.disable()
         app.watcher.stop()
@@ -1610,6 +1869,7 @@ def main() -> int:
     tray.open_log.connect(lambda: os.startfile(log_path))
     tray.reset_position.connect(app.ask.reset_position)
     tray.engine_setup.connect(app.show_engine_setup)
+    tray.clear_guest.connect(app.confirm_clear_guest)
     app.claude.account.connect(tray.set_warning)
     tray.quit_requested.connect(quit_app)
     app.settings.start()

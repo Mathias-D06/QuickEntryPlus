@@ -52,9 +52,11 @@ choose = engines.choose
 assert choose("claude", {}) == "claude"  # unchecked CLIs are tried; a failure falls back
 assert choose("claude", {"claude": no}) == "gemini"
 assert choose("gemini", {"gemini": no}) == "claude", "after your choice: Claude first"
-assert choose("claude", {"claude": no, "gemini": no}) == "desktop", "Local is off unless checked"
+assert choose("claude", {"claude": no, "gemini": no}) == "duck", "Local is off unless checked"
+assert choose("claude", {"claude": no, "gemini": no, "duck": no}) == "desktop"
 assert choose("claude", {"claude": no, "gemini": no, "local": ok}) == "local"
-assert choose("local", {"local": no, "claude": no, "gemini": no, "desktop": no}) == "browser"
+assert choose("local", {"local": no, "claude": no, "gemini": no, "duck": no,
+                        "desktop": no}) == "browser"
 assert engines.has_model(["gemma3:4b"], "gemma3:4b") and engines.has_model(["x:latest"], "x")
 assert not engines.has_model(["gemma3:12b"], "gemma3:4b")
 
@@ -197,6 +199,9 @@ a.handoff.start = lambda image, text, send=False: handed.append(("chat", image i
 a.watcher.focused = lambda: True
 w = a.ask
 status = a.engines.status
+# Guest mode (Duck.ai) has its own check (check_guest.py): off here, so the hand-offs are next
+a.settings.values["guest_mode"] = False
+status["duck"] = (False, "Guest mode is off")
 
 
 def ask(text):
