@@ -16,6 +16,8 @@ from qeplus import keyhook  # noqa: E402
 from qeplus.win import type_text, user32  # noqa: E402
 
 qt = QApplication([])
+from isolate import settings_file  # noqa: E402  (no real AppData)
+skipped = False  # a live test that couldn't run here
 CAPS, LCTRL, RCTRL, LSHIFT, C, LALT = 0x14, 0xA2, 0xA3, 0xA0, ord("C"), 0xA4
 
 
@@ -85,12 +87,13 @@ if user32.GetForegroundWindow() == int(field.winId()):
     print(f"   {len(text)} keystrokes typed through the hook intact")
 else:
     print("   (skipped the typing test: couldn't focus the test field)")
+    skipped = True
 hook.configure(None, set())
 assert hook.thread is None, "hook not removed when both features are off"
 field.close()
 
 # 4. app flow: push-to-talk records, transcribes and asks the answer card; a tap does nothing
-a = qapp.App()
+a = qapp.App(settings_file())
 a.keyhook.stop()
 calls, toasts = [], []
 a.toast.show_message = toasts.append
@@ -166,4 +169,5 @@ assert a.keyhook.thread is None, "hook installed with both features off"
 a.keyhook.stop()
 a.ask_key.disable()
 a.watcher.stop()
-print("push-to-talk and double-tap: all checks passed")
+print("push-to-talk and double-tap: all checks passed"
+      + (" (the typing test was SKIPPED)" if skipped else ""))

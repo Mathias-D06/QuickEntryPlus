@@ -66,7 +66,8 @@ in other apps.
   then speak. It stops by itself after a pause, or press Esc.
 
 Whisper uses the `base` model (about 1 s for a short question on a laptop CPU). It's downloaded
-once from Hugging Face the first time it's needed (about 140 MB, into
+once from Hugging Face, in the background, the first time the app starts with Whisper as the voice
+engine or push-to-talk on (about 140 MB, into
 `%USERPROFILE%\.cache\huggingface`), then runs with no network at all. `"whisper_model": "small"`
 is more accurate but about 4 times slower; the `.en` models (`base.en`, `small.en`) are
 English-only. No recording ever leaves your PC, and there's no account or API key.
@@ -407,7 +408,7 @@ Self-checks (each runs on its own; input is mocked wherever something would be t
 .venv\Scripts\python tests\check_no_api.py     # no API SDK, no key read, no key reaches a CLI
 .venv\Scripts\python tests\check_deliver.py    # the paste guard
 .venv\Scripts\python tests\check_window.py     # window capture and screen-grab fallback
-.venv\Scripts\python tests\check_fixes.py      # every fix from REVIEW.md (dims the screen briefly)
+.venv\Scripts\python tests\check_fixes.py      # REVIEW.md fixes that can be driven (dims the screen briefly)
 .venv\Scripts\python tests\check_askbar.py     # answer card: rendering, window, wiring (Claude mocked)
 .venv\Scripts\python tests\check_motion.py     # dragging, remembered positions, animations
 .venv\Scripts\python tests\check_shortcuts.py  # the two quick entries never mixed up (keys mocked)
@@ -421,7 +422,11 @@ Self-checks (each runs on its own; input is mocked wherever something would be t
 .venv\Scripts\python tests\check_sessions.py   # recent sessions, including a real resume
 .venv\Scripts\python tests\check_selection.py  # open Claude, ask about selection, clipboard chip
 .venv\Scripts\python tests\check_review3.py    # fixes F-01..F-21 (fake Claude Code, no keys sent)
+.venv\Scripts\python tests\check_review4.py    # the full-app review's fixes (no keys sent)
 ```
+
+Checks that make the app use `tests\isolate.py`, so they never touch your settings, Recent,
+pending screenshots or clipboard.
 
 `spikes/` holds the probes used to work out how the pop-up behaves (inspector, focus, paste,
 UI Automation) and the live end-to-end scripts. These send real keystrokes, so don't run them

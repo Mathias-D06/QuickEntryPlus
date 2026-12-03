@@ -128,3 +128,58 @@ during Gemini dictation (success and failure) · Alt+F4, Win+L or a UAC prompt d
 screenshot · unplugging the mic while recording · Win+V shows no captures (after the S1 fix) ·
 malformed settings (`Alt+ß`, `S`, duplicates, `false`) · a near-empty window plus an overlapping
 one for the fallback · long transcripts with emoji · starting the app with the pop-up open.
+
+## 4. Full-app review: Gemini 4 Neon via agy (2026-12-03)
+
+A review-only run over the whole app at 19f9f3a (after Guest mode). Each finding was checked
+against the code before fixing; `tests/check_review4.py` covers the fixes (and fails on the
+unfixed code).
+
+**Fixed:**
+- Keys: a Shift whose key-up was hidden (released in an admin window) expires like the other
+  modifiers; the hook thread's message queue exists before `configure()` returns; "Enter" in a
+  bar shortcut is the main Enter key (`Return`), not the numpad's.
+- The watcher never takes Claude's pop-up as "the window you were in", even before its first SHOW.
+- UIA failing to find the focused element gives `"unknown"`, and so does a UIA exception in
+  Ask about selection: no Ctrl+C is guessed (it could interrupt a terminal).
+- A hand-off re-checks that Claude's pop-up still has focus after the UIA read, before typing.
+- Closing the bar stops its own dictation (no microphone left open unseen); the bar's 🎤 never
+  takes over the pop-up's recording or its transcript.
+- Claude Code: one kill-on-close job even when CLIs start on several threads at once; a resumed
+  session that vanishes while a question is being encoded is resent afresh instead of the card
+  thinking forever; a failed send deletes its screenshots (a retry has its own copies);
+  `auth status` runs in the kill-on-close job.
+- Closing Duck.ai while a retried turn waits for it ends that turn. Aborted loads (New or
+  Reload mid-load, a link that became a download) aren't "Duck.ai couldn't load". In "browser"
+  mode only http(s) links go to your browser.
+- `ollama_model` must look like a model name (no cmd.exe characters; hosted models refused in
+  any case); `open_terminal` quotes every argument and refuses `"` and `%`.
+- Settings: an optional hotkey that isn't text is reported, not silently off; a deleted
+  settings.json is recreated and watched again. Recent skips an entry whose backend isn't text.
+- A copy marked private (password managers) is never attached as Selected text. A capture that
+  couldn't be saved isn't attached. Attach window re-checks the window after its 250 ms wait.
+- The pop-up moving never brings back a hidden toolbar (paused, mid-capture). A second
+  Screenshot while one is open keeps the first; no screens or an unplugged monitor cancel.
+  The microphone stream is closed even when stopping it fails. No pulsing dot with animations off.
+- The self-test leaves no temp folder; build.ps1 stops when its pre-build steps fail.
+- Tests: `tests/isolate.py` keeps every check that builds the app away from your settings,
+  Recent, pending screenshots and clipboard; check_no_script tests its own rules on planted
+  violations and reads the clipboard settings from code, not comments; check_no_api covers
+  Local, the engine checks and the sign-in window; the no-agy switch test meets the real
+  `start()`; G6 checks the stream is closed; skipped live tests say so in their last line;
+  check_agy_live's refusal checks need a clean answer; check_fixes says which fixes it covers.
+
+**Checked, not changed:**
+- Signals from the keyboard hook's thread to the App's plain methods: PySide6 6.12 already runs
+  them on the Qt thread (tested), so no explicit QueuedConnection is needed.
+- `make_icon.py` on a fresh checkout: `assets/icon.ico` is tracked, so the folder exists.
+- The trimmed QtWebEngine modules: the self-test now makes a QWebEngineView in the built exe.
+- The clipboard snapshot reading the privacy markers in a separate open: a microsecond window,
+  and the snapshot keeps the markers, so a restored clipboard stays private.
+- Whisper downloading at start-up: by design (the first dictation is quick); the README now
+  says when.
+- Pasting image and text together into Duck.ai: needs a live Duck.ai session to judge.
+- Test gaps left open: S3, S4, S5, S7 and G7 aren't driven by a check (they're read in the code);
+  neither are G10's and Attach window's re-checks after a wait, the hook thread's queue, the
+  kill-on-close job lock, or a screen unplugged mid-capture. check_guest still mocks
+  `has_focus_inside` (real focus is flaky in a test).

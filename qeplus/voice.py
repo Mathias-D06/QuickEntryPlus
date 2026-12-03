@@ -60,11 +60,11 @@ class Recorder(QObject):
         self.cap.stop()
         stream, self.stream = self.stream, None  # cleared first: an unplugged mic can raise
         if stream is not None:
-            try:
-                stream.stop()
-                stream.close()
-            except Exception as e:
-                log.warning("microphone stop failed: %s", e)
+            for step in (stream.stop, stream.close):  # close even if stop fails
+                try:
+                    step()
+                except Exception as e:
+                    log.warning("microphone %s failed: %s", step.__name__, e)
         buf = io.BytesIO()
         with wave.open(buf, "wb") as w:
             w.setnchannels(1)

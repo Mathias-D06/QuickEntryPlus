@@ -64,10 +64,10 @@ def focused_selection() -> tuple[str | None, str]:
     MAX_SELECTION characters. kind is "password"; "terminal" when its AutomationId or class
     says so (VS Code's terminal is an xterm-helper-textarea; a tab called terminal.py isn't);
     "unknown" when those can't be read; or ""."""
-    e = _automation().GetFocusedElement()
-    if not e:
-        return None, ""
     try:
+        e = _automation().GetFocusedElement()
+        if not e:
+            return None, ""
         if e.CurrentIsPassword:
             return None, "password"
         ident = f"{e.CurrentAutomationId or ''} {e.CurrentClassName or ''}".lower()

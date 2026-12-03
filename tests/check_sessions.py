@@ -9,6 +9,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from isolate import settings_file  # noqa: E402  (no real AppData, clipboard put back)
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from qeplus import app as qapp  # noqa: E402
@@ -42,7 +43,7 @@ assert sessions.load() == [] and os.path.exists(sessions.PATH + ".bad")
 assert sessions.when(time.time() - 30) == "just now" and sessions.when(time.time() - 7200) == "2 h ago"
 
 # 2. the app saves after each answer, lists sessions in the menu, and resumes one
-a = qapp.App()
+a = qapp.App(settings_file())
 a.keyhook.stop()
 listed, resumed = [], []
 

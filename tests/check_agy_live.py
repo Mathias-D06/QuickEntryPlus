@@ -61,7 +61,8 @@ def turn(text, images=()):
     while not done and not errors and time.monotonic() < end:
         qt.processEvents()
         time.sleep(0.02)
-    assert done or errors, f"no answer to {text!r}"
+    assert done and not errors, f"no clean answer to {text!r}: {errors}"  # (an error would
+    # make the refusal checks below pass without agy refusing anything)
     return "".join(answer)
 
 

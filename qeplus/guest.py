@@ -30,6 +30,7 @@ PROFILE_DIR = os.path.join(DIR, "webprofile")
 CLEAR_MARK = os.path.join(DIR, "webprofile.delete")  # delete the profile at the next start
 OWN_HOSTS = ("duck.ai", "duckduckgo.com")  # Duck.ai's own pages (and their subdomains)
 SECURE = ("https",)  # the microphone is only ever offered to Duck.ai's own https pages
+ERR_ABORTED = -3  # Chromium: a load superseded by another, or that became a download
 UNLOAD_AFTER_MS = 10 * 60 * 1000
 HINT_MS = 10_000
 TEXT, MUTED = "#e8e6e3", "#a6a39b"
@@ -371,6 +372,8 @@ class GuestPanel(QWidget):
                         self.hint_timer.start()
                 self.loaded.emit()
         elif status == core.QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus:
+            if info.errorCode() == ERR_ABORTED:
+                return
             # never another site's address in the log: which sites you visit stays yours
             log.warning("Guest panel: %s didn't load: %s",
                         "Duck.ai" if own_host(info.url()) else "a page", info.errorString())
@@ -495,7 +498,7 @@ def _page_class(core):
                 return False  # no file:, mailto:, or apps' own protocols
             clicked = kind == core.QWebEnginePage.NavigationType.NavigationTypeLinkClicked
             if (main_frame and clicked and self.panel.links() == "browser"
-                    and not own_host(url)):
+                    and url.scheme() in ("http", "https") and not own_host(url)):
                 self.panel.open_outside(url)
                 return False
             return True

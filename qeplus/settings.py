@@ -11,6 +11,7 @@ import copy
 import json
 import logging
 import os
+import re
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 
@@ -94,6 +95,8 @@ def validate(raw: dict) -> tuple[dict, list[str]]:
                     problems.append(f"hotkey {action}: {e}")
         elif key in ("popup_shortcut", "ask_hotkey") + OPTIONAL_HOTKEYS:
             try:
+                if not isinstance(value, str):
+                    raise TypeError("should be text like \"Alt+S\" or \"\"")
                 if value or key not in OPTIONAL_HOTKEYS:
                     parse(value)
                 out[key] = value
@@ -114,8 +117,9 @@ def validate(raw: dict) -> tuple[dict, list[str]]:
             problems.append(f"{key} should be {allowed}, not {value!r}")
         elif isinstance(value, str) and not value.strip():
             problems.append(f"{key} is empty")
-        elif key == "ollama_model" and (value.startswith("-") or value != value.strip()
-                                        or " " in value or value.endswith("cloud")):
+        elif key == "ollama_model" and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}",
+                                                         value)
+                                        or value.lower().endswith("cloud")):
             # never an option for `ollama run`, and never one of Ollama's hosted models
             problems.append(f"ollama_model should be a model on this PC, like gemma3:4b, "
                             f"not {value!r}")
@@ -198,10 +202,10 @@ class Settings(QObject):
             self.problem.emit("settings.json: " + "; ".join(notices) + ".")
 
     def _reload(self) -> None:
+        old = self.values
+        self.load()  # (recreates a deleted file)
         if self.path not in self.watcher.files() and os.path.exists(self.path):
             self.watcher.addPath(self.path)  # re-watch a file the editor replaced
-        old = self.values
-        self.load()
         if self.values != old:
             log.info("settings reloaded")
             self.changed.emit()

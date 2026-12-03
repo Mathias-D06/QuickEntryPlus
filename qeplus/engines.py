@@ -222,5 +222,8 @@ def open_terminal(args: list[str]) -> subprocess.Popen:
     running args with no keys in its environment; on an error it stays open until a key is
     pressed, so you can read it. The caller waits for it to close."""
     shell = os.environ.get("ComSpec") or "cmd.exe"
-    line = f'"{shell}" /s /c "{subprocess.list2cmdline(args)} || pause"'
+    if any('"' in a or "%" in a for a in args):  # (cmd.exe expands %...% even in quotes)
+        raise ValueError(f"can't pass {args!r} through cmd.exe safely")
+    quoted = " ".join(f'"{a}"' for a in args)  # & | ^ < > stay literal inside quotes
+    line = f'"{shell}" /s /c "{quoted} || pause"'
     return subprocess.Popen(line, env=cli_env(), creationflags=subprocess.CREATE_NEW_CONSOLE)

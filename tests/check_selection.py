@@ -18,6 +18,8 @@ from qeplus import app as qapp  # noqa: E402
 from qeplus.win import is_main_window, user32  # noqa: E402
 
 qt = QApplication([])
+from isolate import settings_file  # noqa: E402  (no real AppData)
+skipped = False  # a live test that couldn't run here
 
 
 def pump(s=0.1):
@@ -47,7 +49,7 @@ blocker = subprocess.Popen([sys.executable, "-c",
                             "None, 9, 0x4007, 0x51); print('held', flush=True); time.sleep(30)"],
                            stdout=subprocess.PIPE, text=True)
 blocker.stdout.readline()
-a = qapp.App()
+a = qapp.App(settings_file())
 a.keyhook.stop()
 toasts = []
 a.toast.show_message = toasts.append
@@ -101,6 +103,8 @@ if user32.GetForegroundWindow() == int(src.winId()):
     assert QGuiApplication.clipboard().text() == "MY ORIGINAL CLIPBOARD", "clipboard not restored"
     sent = []
     a.claude.ask = lambda text, images: sent.append(text)
+    a.claude.start = lambda: None
+    a.engines.status["claude"] = (True, "")  # (mocked: whatever the real sign-in says)
     a.ask.input.setText("Is this right?")
     a.ask.input.returnPressed.emit()
     assert sent and sent[0].startswith("Is this right?") and "powerhouse" in sent[0], sent
@@ -111,6 +115,7 @@ if user32.GetForegroundWindow() == int(src.winId()):
     print("   selection copied, sent and the clipboard restored (live)")
 else:
     print("   (skipped the live selection test: couldn't focus the test field)")
+    skipped = True
 src.close()
 # in a terminal, Ctrl+Insert is used instead of Ctrl+C (which would interrupt a program)
 pressed = []
@@ -162,4 +167,5 @@ assert a.clip_changed == 0.0, "the app's own clipboard writes must not count"
 
 a.ask_key.disable()
 a.watcher.stop()
-print("open Claude, selection and clipboard chip: all checks passed")
+print("open Claude, selection and clipboard chip: all checks passed"
+      + (" (the live selection test was SKIPPED)" if skipped else ""))

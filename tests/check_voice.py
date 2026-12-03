@@ -13,6 +13,7 @@ import wave
 from io import BytesIO
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from isolate import settings_file  # noqa: E402  (no real AppData, clipboard put back)
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from qeplus import app as qapp  # noqa: E402
@@ -94,7 +95,7 @@ assert notes and "Downloading" in notes[0], notes
 voice.model_ready, voice.transcribe = real_ready, real_transcribe
 
 # app-level flow with input mocked
-a = qapp.App()
+a = qapp.App(settings_file())
 pressed, typed, toasts = [], [], []
 qapp.press = lambda *keys: pressed.append(keys)
 qapp.type_text = lambda text: typed.append(text)

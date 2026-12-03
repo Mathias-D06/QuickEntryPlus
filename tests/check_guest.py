@@ -15,6 +15,7 @@ import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from isolate import settings_file  # noqa: E402  (no real AppData, clipboard put back)
 from PySide6.QtCore import QEvent, Qt, QUrl  # noqa: E402
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QImage, QKeyEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
@@ -84,7 +85,7 @@ assert settings.DEFAULTS["guest_mode"] is True and settings.DEFAULTS["guest_link
 assert settings.validate({"guest_links": "elsewhere"})[1], "only panel | browser"
 
 # 2. nothing else answers: Duck.ai, with its badge and mark; no Open in Claude or Recent
-a = qapp.App()
+a = qapp.App(settings_file())
 a.keyhook.stop()
 a.engines.check = lambda *e: None
 a.engines.check_missing = lambda: None
@@ -425,5 +426,6 @@ assert not w.guest_shown() and a.guest.view is None
 a.close_ask()
 a.ask_key.disable()
 a.watcher.stop()
+a.guest.unload(now=True)  # the view, then its profile: not left to the interpreter's exit
 server.shutdown()
 print("Guest mode (Duck.ai): all checks passed")

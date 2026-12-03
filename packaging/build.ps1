@@ -5,8 +5,10 @@ $root = Split-Path $PSScriptRoot
 $py = Join-Path $root ".venv\Scripts\python.exe"
 
 & $py (Join-Path $root "packaging\make_icon.py")
+if ($LASTEXITCODE -ne 0) { throw "make_icon.py failed" }
 # the UI Automation wrapper is generated on first use; generate it now so it gets bundled
 & $py -c "import comtypes.client; comtypes.client.GetModule('UIAutomationCore.dll')"
+if ($LASTEXITCODE -ne 0) { throw "generating the UI Automation wrapper failed" }
 
 # options, and the trim of what QtWebEngine drags in, are in the spec
 & $py -m PyInstaller --noconfirm --clean `

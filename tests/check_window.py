@@ -17,7 +17,8 @@ from qeplus.capture import frame_rect  # noqa: E402
 from qeplus.win import user32  # noqa: E402
 
 qt = QApplication([])
-a = qapp.App()
+from isolate import settings_file  # noqa: E402  (no real AppData)
+a = qapp.App(settings_file())
 got, toasts = [], []
 a.deliverer.start = lambda image, draft: got.append(image)
 a.toast.show_message = toasts.append

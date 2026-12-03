@@ -13,9 +13,15 @@ from PySide6.QtGui import QColor, QGuiApplication, QImage, QKeyEvent  # noqa: E4
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from qeplus import app as qapp  # noqa: E402
-from qeplus import askbar  # noqa: E402
+from qeplus import askbar, engines  # noqa: E402
 
 qt = QApplication([])
+from isolate import settings_file  # noqa: E402  (no real AppData)
+
+# Claude Code counts as signed in, whatever the real one says: its session is mocked below, and
+# a real check finishing mid-test would otherwise move the question to a fallback
+engines.find_cli = lambda: "claude.exe"
+engines.auth_status = lambda cli: {"loggedIn": True, "authMethod": "claude.ai"}
 
 
 def pump(s=0.1):
@@ -35,7 +41,7 @@ askbar.markdown_html("partial:\n```js\nconst a = 1", codes)  # fence still open 
 assert codes == ["const a = 1"], codes
 
 # app with the backend mocked
-a = qapp.App()
+a = qapp.App(settings_file())
 calls = []
 
 
@@ -140,8 +146,9 @@ a.ask_new()
 pump(0.3)  # the card folds away
 assert calls[-1] == "reset" and not w.turns and not w.card.isVisible() and not os.path.exists(path)
 
-# 11. dictation from the bar goes into the bar (Gemini engine), and auto-sends if set
-a.settings.values["voice_engine"] = "gemini"
+# 11. dictation from the bar goes into the bar (Whisper), and auto-sends if set (the 🎤 wiring
+# itself, and Esc closing the bar mid-recording, are in check_review4.py)
+a.settings.values["voice_engine"] = "whisper"
 a.target = "ask"
 a.settings.values["voice_autosend"] = False
 w.input.setText("Explain")

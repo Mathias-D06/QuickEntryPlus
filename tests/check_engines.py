@@ -16,6 +16,7 @@ import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from isolate import settings_file  # noqa: E402  (no real AppData, clipboard put back)
 from PySide6.QtCore import QTimer  # noqa: E402
 from PySide6.QtGui import QColor, QGuiApplication, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton  # noqa: E402
@@ -175,7 +176,7 @@ d.cancel()
 assert deliver.typing_time("") == 150 and deliver.typing_time("x" * 10**6) == 10_000
 
 # --- the app -----------------------------------------------------------------------------
-a = qapp.App()
+a = qapp.App(settings_file())
 a.keyhook.stop()
 a.engines.check = lambda *e: None  # statuses are set by hand below
 a.engines.check_missing = lambda: None
@@ -448,7 +449,7 @@ engines.subprocess = types.SimpleNamespace(Popen=lambda line, **kw: line,
                                            list2cmdline=subprocess.list2cmdline,
                                            CREATE_NEW_CONSOLE=subprocess.CREATE_NEW_CONSOLE)
 line = engines.open_terminal([r"C:\Program Files\x\claude.exe", "auth", "login"])
-assert r'"C:\Program Files\x\claude.exe" auth login || pause"' in line and " /s /c " in line
+assert r'"C:\Program Files\x\claude.exe" "auth" "login" || pause"' in line and " /s /c " in line
 engines.subprocess = real_sub
 # Local stays local: OLLAMA_HOST only when it's this PC; no options or hosted models
 os.environ["OLLAMA_HOST"] = "https://ollama.example.com"

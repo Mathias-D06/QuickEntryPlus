@@ -214,7 +214,8 @@ class MicIndicator(Tip):
         m = QFontMetrics(self.font_)
         self.resize(m.horizontalAdvance(self.label) + 48, m.height() + 18)
         self.place()
-        self.ticker.start()
+        if state != "listening" or animations_enabled():  # the listening pulse is motion
+            self.ticker.start()
         self.show()
         self.update()
 

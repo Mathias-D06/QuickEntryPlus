@@ -102,7 +102,7 @@ class App:
         self.moved_draft = ""  # text that went to the main window: cleared from the pop-up later
 
         self.watcher.shown.connect(self.on_shown)
-        self.watcher.moved.connect(self.dock)
+        self.watcher.moved.connect(lambda: self.dock() if self.toolbar.isVisible() else None)
         self.watcher.hidden.connect(self.on_hidden)
         self.toolbar.triggered.connect(self.on_button)
         self.snipper.captured.connect(self.on_captured)
@@ -710,6 +710,8 @@ class App:
         self.ask.tip.hide()
         self.hide_notice()  # a hand-off waiting for Send isn't sent
         self.drop_guest_waiting()  # nor one waiting for duck.ai to load
+        if self.recorder.recording and self.target == "ask":
+            self.cancel_voice()  # the bar's dictation: never a microphone left open unseen
         self.guest.hide_hint()
         self.guest.start_unload()  # instant to reopen for 10 minutes, then Chromium's memory goes
         self.ask.dismiss()
@@ -911,6 +913,9 @@ class App:
         if draft.strip():
             self.handoff.start(None, message, send=True)
             return
+        if not self.watcher.focused():  # (UIA can take a second: focus may have moved)
+            self.on_handoff_done(False, "Focus left Claude's pop-up before typing.")
+            return
         text = " ".join(message.split())  # the pop-up is one line
         type_text(text)
         QTimer.singleShot(typing_time(text), lambda: self.popup_enter(gen))
@@ -1019,7 +1024,11 @@ class App:
         10 minutes."""
         if self.notice_kind == "mic":
             self.hide_notice()  # not answered: asked again next time
+        waiting = self.guest_waiting
         self.drop_guest_waiting()
+        if waiting and waiting[3] and self.ask.busy:  # a retried turn was waiting: it ends
+            self.ask.show_error("Stopped.")
+            self.drop_pending()
         self.guest.hide_hint()
         self.ask.hide_guest()
         self.guest.start_unload()
@@ -1290,7 +1299,7 @@ class App:
             text, kind = uia.focused_selection()
         except Exception as e:  # UIA crosses into the other app and can time out
             log.debug("UIA selection failed: %s", e)
-            text, kind = None, ""
+            text, kind = None, "unknown"  # can't tell what has focus: never guess Ctrl+C
         if text and text.strip():
             self.show_selection(text)
             return
@@ -1332,7 +1341,8 @@ class App:
 
     def finish_selection(self, before: int, saved) -> None:
         seq = user32.GetClipboardSequenceNumber()
-        text = QGuiApplication.clipboard().text() if seq != before else ""
+        private = seq != before and clipboard_is_private()
+        text = QGuiApplication.clipboard().text() if seq != before and not private else ""
         if seq != before:
             if user32.GetClipboardSequenceNumber() == seq:  # put your clipboard back
                 if not restore_clipboard(saved, hwnd=int(self.ask.winId())):
@@ -1345,7 +1355,8 @@ class App:
             self.show_selection(text)
         else:
             self.open_ask()
-            self.toast.show_message("No text was selected.")
+            self.toast.show_message("That copy was marked private, so it wasn't attached."
+                                    if private else "No text was selected.")
 
     def show_selection(self, text: str) -> None:
         self.open_ask()
@@ -1401,7 +1412,10 @@ class App:
             # Win+H only into the bar, never into a window that took its place meanwhile
             QTimer.singleShot(150, lambda: when_released(self.voice_typing_in_bar))
         else:
-            self.target = "ask"
+            if self.voice_state() == "idle":
+                self.target = "ask"
+            elif self.target != "ask":
+                return  # the pop-up's recording (or its transcript) isn't the bar's to stop
             self.toggle_voice()
 
     def voice_typing_in_bar(self) -> None:
@@ -1425,6 +1439,10 @@ class App:
         def grab():
             if self.paused:
                 return
+            if not user32.IsWindow(target) or user32.IsIconic(target):
+                self.toast.show_message("That window closed or was minimised.")
+                self.ask.open()
+                return
             if on_top(target):
                 self.attach_image(screen_image(*frame_rect(target)))
             else:
@@ -1442,8 +1460,10 @@ class App:
             os.makedirs(ATTACHMENTS, exist_ok=True)
             path = os.path.join(ATTACHMENTS, f"capture-{time.strftime('%Y%m%d-%H%M%S')}-"
                                         f"{secrets.token_hex(4)}.png")  # never two alike
-            image.save(path, "PNG")
-            self.ask.add_attachment(path)
+            if image.save(path, "PNG"):
+                self.ask.add_attachment(path)
+            else:
+                self.toast.show_message("Couldn't save the capture (is the disk full?).")
         self.ask.open()
 
     def take_draft(self) -> None:
@@ -1781,10 +1801,10 @@ def selftest() -> int:
         return f"{versions}; {voice.MODEL} transcribed silence as {heard!r}"
 
     def shortcut():
-        folder = tempfile.mkdtemp(prefix="qeplus-selftest-")
-        set_starts_with_windows(True, folder)
-        made = starts_with_windows(folder)
-        set_starts_with_windows(False, folder)
+        with tempfile.TemporaryDirectory(prefix="qeplus-selftest-") as folder:
+            set_starts_with_windows(True, folder)
+            made = starts_with_windows(folder)
+            set_starts_with_windows(False, folder)
         return f"created={made}"
 
     def web_engine():
