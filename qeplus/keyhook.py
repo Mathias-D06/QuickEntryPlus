@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import sys
 import threading
 import time
 from ctypes import wintypes as wt
@@ -141,16 +142,17 @@ class KBDLLHOOKSTRUCT(ctypes.Structure):
                 ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
 
 
-HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wt.WPARAM, wt.LPARAM)
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wt.HINSTANCE, wt.DWORD]
-user32.SetWindowsHookExW.restype = wt.HANDLE
-user32.CallNextHookEx.argtypes = [wt.HANDLE, ctypes.c_int, wt.WPARAM, wt.LPARAM]
-user32.CallNextHookEx.restype = ctypes.c_ssize_t
-user32.UnhookWindowsHookEx.argtypes = [wt.HANDLE]
-user32.PostThreadMessageW.argtypes = [wt.DWORD, wt.UINT, wt.WPARAM, wt.LPARAM]
-kernel32.GetModuleHandleW.restype = wt.HMODULE
+if sys.platform == "win32":  # (elsewhere the module only has to import: PORTING.md)
+    HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wt.WPARAM, wt.LPARAM)
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wt.HINSTANCE, wt.DWORD]
+    user32.SetWindowsHookExW.restype = wt.HANDLE
+    user32.CallNextHookEx.argtypes = [wt.HANDLE, ctypes.c_int, wt.WPARAM, wt.LPARAM]
+    user32.CallNextHookEx.restype = ctypes.c_ssize_t
+    user32.UnhookWindowsHookEx.argtypes = [wt.HANDLE]
+    user32.PostThreadMessageW.argtypes = [wt.DWORD, wt.UINT, wt.WPARAM, wt.LPARAM]
+    kernel32.GetModuleHandleW.restype = wt.HMODULE
 
 
 class KeyHook(QObject):

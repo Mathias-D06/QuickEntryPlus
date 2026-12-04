@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import sys
 from ctypes import wintypes as wt
 
 from PySide6.QtCore import QObject, Signal
@@ -13,11 +14,12 @@ EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE = 0x0003, 0x8002, 
 EVENT_OBJECT_DESTROY = 0x8001
 EVENT_OBJECT_LOCATIONCHANGE, WINEVENT_SKIPOWNPROCESS, GA_ROOT = 0x800B, 0x2, 2
 
-WinEventProc = ctypes.WINFUNCTYPE(None, wt.HANDLE, wt.DWORD, wt.HWND, wt.LONG, wt.LONG,
-                                  wt.DWORD, wt.DWORD)
-user32.SetWinEventHook.restype = wt.HANDLE
-user32.SetWinEventHook.argtypes = [wt.DWORD, wt.DWORD, wt.HMODULE, WinEventProc, wt.DWORD,
-                                   wt.DWORD, wt.DWORD]
+if sys.platform == "win32":  # (elsewhere the module only has to import: PORTING.md)
+    WinEventProc = ctypes.WINFUNCTYPE(None, wt.HANDLE, wt.DWORD, wt.HWND, wt.LONG, wt.LONG,
+                                      wt.DWORD, wt.DWORD)
+    user32.SetWinEventHook.restype = wt.HANDLE
+    user32.SetWinEventHook.argtypes = [wt.DWORD, wt.DWORD, wt.HMODULE, WinEventProc, wt.DWORD,
+                                       wt.DWORD, wt.DWORD]
 
 
 class PopupWatcher(QObject):

@@ -9,6 +9,7 @@ screen_image() copies what is on screen, for windows that draw nothing for Print
 from __future__ import annotations
 
 import ctypes
+import sys
 from collections import Counter
 from ctypes import wintypes as wt
 
@@ -16,22 +17,23 @@ from PySide6.QtGui import QImage
 
 from .win import user32
 
-gdi32 = ctypes.WinDLL("gdi32")
-dwmapi = ctypes.WinDLL("dwmapi")
-for name, res in (("CreateCompatibleDC", wt.HDC), ("CreateDIBSection", wt.HBITMAP),
-                  ("SelectObject", wt.HGDIOBJ)):
-    getattr(gdi32, name).restype = res
-gdi32.CreateDIBSection.argtypes = [wt.HDC, ctypes.c_void_p, wt.UINT,
-                                   ctypes.POINTER(ctypes.c_void_p), wt.HANDLE, wt.DWORD]
-gdi32.CreateCompatibleDC.argtypes = [wt.HDC]
-gdi32.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]
-gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
-gdi32.DeleteDC.argtypes = [wt.HDC]
-gdi32.BitBlt.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HDC,
-                         ctypes.c_int, ctypes.c_int, wt.DWORD]
-user32.GetDC.restype = wt.HDC
-user32.PrintWindow.argtypes = [wt.HWND, wt.HDC, wt.UINT]
-user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
+if sys.platform == "win32":  # (elsewhere the module only has to import: PORTING.md)
+    gdi32 = ctypes.WinDLL("gdi32")
+    dwmapi = ctypes.WinDLL("dwmapi")
+    for name, res in (("CreateCompatibleDC", wt.HDC), ("CreateDIBSection", wt.HBITMAP),
+                      ("SelectObject", wt.HGDIOBJ)):
+        getattr(gdi32, name).restype = res
+    gdi32.CreateDIBSection.argtypes = [wt.HDC, ctypes.c_void_p, wt.UINT,
+                                       ctypes.POINTER(ctypes.c_void_p), wt.HANDLE, wt.DWORD]
+    gdi32.CreateCompatibleDC.argtypes = [wt.HDC]
+    gdi32.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]
+    gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
+    gdi32.DeleteDC.argtypes = [wt.HDC]
+    gdi32.BitBlt.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HDC,
+                             ctypes.c_int, ctypes.c_int, wt.DWORD]
+    user32.GetDC.restype = wt.HDC
+    user32.PrintWindow.argtypes = [wt.HWND, wt.HDC, wt.UINT]
+    user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
 
 PW_RENDERFULLCONTENT, SRCCOPY, CAPTUREBLT = 0x2, 0x00CC0020, 0x40000000
 DWMWA_EXTENDED_FRAME_BOUNDS = 9

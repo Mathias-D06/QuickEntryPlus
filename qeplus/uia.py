@@ -7,15 +7,17 @@ the client gets short timeouts: a hung Claude must not freeze the toolbar.
 
 from __future__ import annotations
 
+import sys
 from urllib.parse import urlsplit
-
-import comtypes
-import comtypes.client
 
 from .win import is_main_window, user32
 
-comtypes.client.GetModule("UIAutomationCore.dll")
-from comtypes.gen import UIAutomationClient as UIA  # noqa: E402
+if sys.platform == "win32":  # (elsewhere the module only has to import: PORTING.md)
+    import comtypes
+    import comtypes.client
+
+    comtypes.client.GetModule("UIAutomationCore.dll")
+    from comtypes.gen import UIAutomationClient as UIA  # noqa: E402
 
 CONNECTION_TIMEOUT_MS, TRANSACTION_TIMEOUT_MS = 1000, 2000
 MAX_SELECTION = 65_536  # characters read from a selection: a huge Ctrl+A can't stall the UI

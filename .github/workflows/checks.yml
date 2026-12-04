@@ -1,0 +1,35 @@
+# Off Windows the app isn't ported yet (PORTING.md): this only proves every module imports there,
+# so Windows-only code can't creep back into module level.
+name: checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  import:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-14]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Qt's system libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - run: pip install -r requirements.txt
+      - name: Import every module
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -c "
+          import importlib, pkgutil, qeplus
+          for m in pkgutil.iter_modules(qeplus.__path__):
+              if not m.name.startswith('_'):
+                  importlib.import_module('qeplus.' + m.name)
+                  print('ok', m.name)
+          "
