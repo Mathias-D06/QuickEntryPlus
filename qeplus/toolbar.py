@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import sys
 from ctypes import wintypes as wt
 
 from PySide6.QtCore import (QAbstractAnimation, QByteArray, QEasingCurve, QPointF, QRectF, Qt,
@@ -20,9 +21,10 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QWidget
 
 from .win import user32
-user32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_ssize_t]
-user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                ctypes.c_int, wt.UINT]
+if sys.platform == "win32":  # (elsewhere the module only has to import: PORTING.md)
+    user32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, wt.UINT]
 GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW = -20, 0x08000000, 0x80
 SWP_NOSIZE, SWP_NOACTIVATE, HWND_TOPMOST = 0x1, 0x10, -1
 

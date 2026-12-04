@@ -1,7 +1,7 @@
 # runtime (Python 3.12)
 PySide6-Essentials==6.12.0
 PySide6-WebEngine==6.12.0.140  # Duck.ai in Guest mode (brings PySide6-Addons along)
-pywin32==312
-comtypes==1.4.17
+pywin32==312; sys_platform == "win32"
+comtypes==1.4.17; sys_platform == "win32"
 faster-whisper==1.2.1
 sounddevice==0.5.6

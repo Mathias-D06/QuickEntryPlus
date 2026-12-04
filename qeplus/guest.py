@@ -16,7 +16,9 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-import winreg
+import sys
+if sys.platform == "win32":  # (elsewhere the module only has to import: PORTING.md)
+    import winreg
 
 import shiboken6
 from PySide6.QtCore import QEvent, QObject, QStandardPaths, Qt, QTimer, QUrl, Signal

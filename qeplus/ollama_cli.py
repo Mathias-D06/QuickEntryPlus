@@ -14,11 +14,13 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import threading
 import uuid
 from collections import deque
 
-import pywintypes
+if sys.platform == "win32":  # (elsewhere the module only has to import: PORTING.md)
+    import pywintypes
 
 from . import claude_cli
 from .claude_cli import ClaudeSession, discard_attachment

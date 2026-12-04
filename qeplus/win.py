@@ -4,57 +4,61 @@ from __future__ import annotations
 
 import ctypes
 import os
+import sys
 import time
 from ctypes import wintypes as wt
 from dataclasses import dataclass
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-# argtypes for every call that takes a handle: without them ctypes passes a Python int as a
-# 32-bit C int, and a handle value above 0x7FFFFFFF raises OverflowError
-for _name, _args, _res in (
-        ("GetWindowLongPtrW", [wt.HWND, ctypes.c_int], ctypes.c_ssize_t),
-        ("GetForegroundWindow", [], wt.HWND),
-        ("GetAncestor", [wt.HWND, wt.UINT], wt.HWND),
-        ("GetClassNameW", [wt.HWND, wt.LPWSTR, ctypes.c_int], ctypes.c_int),
-        ("GetWindowTextW", [wt.HWND, wt.LPWSTR, ctypes.c_int], ctypes.c_int),
-        ("GetWindowThreadProcessId", [wt.HWND, ctypes.POINTER(wt.DWORD)], wt.DWORD),
-        ("IsWindow", [wt.HWND], wt.BOOL), ("IsWindowVisible", [wt.HWND], wt.BOOL),
-        ("IsIconic", [wt.HWND], wt.BOOL),
-        ("GetWindowRect", [wt.HWND, ctypes.POINTER(wt.RECT)], wt.BOOL),
-        ("GetDpiForWindow", [wt.HWND], wt.UINT),
-        ("MonitorFromWindow", [wt.HWND, wt.DWORD], wt.HANDLE),
-        ("GetMonitorInfoW", [wt.HANDLE, ctypes.c_void_p], wt.BOOL),
-        ("WindowFromPoint", [wt.POINT], wt.HWND),
-        ("UnhookWinEvent", [wt.HANDLE], wt.BOOL),
-        ("ShowWindow", [wt.HWND, ctypes.c_int], wt.BOOL),
-        ("SetForegroundWindow", [wt.HWND], wt.BOOL),
-        ("GetClipboardSequenceNumber", [], wt.DWORD),
-        ("GetWindow", [wt.HWND, wt.UINT], wt.HWND),
-        ("GetWindowPlacement", [wt.HWND, ctypes.c_void_p], wt.BOOL),
-        ("GetAsyncKeyState", [ctypes.c_int], ctypes.c_short),
-        ("RegisterClipboardFormatW", [wt.LPCWSTR], wt.UINT),
-        ("IsClipboardFormatAvailable", [wt.UINT], wt.BOOL),
-        ("OpenClipboard", [wt.HWND], wt.BOOL), ("CloseClipboard", [], wt.BOOL),
-        ("EmptyClipboard", [], wt.BOOL), ("EnumClipboardFormats", [wt.UINT], wt.UINT),
-        ("GetClipboardData", [wt.UINT], wt.HANDLE),
-        ("SetClipboardData", [wt.UINT, wt.HANDLE], wt.HANDLE),
-        ("OpenInputDesktop", [wt.DWORD, wt.BOOL, wt.DWORD], wt.HANDLE),
-        ("CloseDesktop", [wt.HANDLE], wt.BOOL)):
-    _f = getattr(user32, _name)
-    _f.argtypes, _f.restype = _args, _res
-kernel32.OpenProcess.restype = wt.HANDLE
-kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
-kernel32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR,
-                                                ctypes.POINTER(wt.DWORD)]
-kernel32.CloseHandle.argtypes = [wt.HANDLE]
-for _name, _args, _res in (("GlobalAlloc", [wt.UINT, ctypes.c_size_t], wt.HANDLE),
-                           ("GlobalLock", [wt.HANDLE], ctypes.c_void_p),
-                           ("GlobalUnlock", [wt.HANDLE], wt.BOOL),
-                           ("GlobalSize", [wt.HANDLE], ctypes.c_size_t),
-                           ("GlobalFree", [wt.HANDLE], wt.HANDLE)):
-    _f = getattr(kernel32, _name)
-    _f.argtypes, _f.restype = _args, _res
+if sys.platform == "win32":
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    # argtypes for every call that takes a handle: without them ctypes passes a Python int as a
+    # 32-bit C int, and a handle value above 0x7FFFFFFF raises OverflowError
+    for _name, _args, _res in (
+            ("GetWindowLongPtrW", [wt.HWND, ctypes.c_int], ctypes.c_ssize_t),
+            ("GetForegroundWindow", [], wt.HWND),
+            ("GetAncestor", [wt.HWND, wt.UINT], wt.HWND),
+            ("GetClassNameW", [wt.HWND, wt.LPWSTR, ctypes.c_int], ctypes.c_int),
+            ("GetWindowTextW", [wt.HWND, wt.LPWSTR, ctypes.c_int], ctypes.c_int),
+            ("GetWindowThreadProcessId", [wt.HWND, ctypes.POINTER(wt.DWORD)], wt.DWORD),
+            ("IsWindow", [wt.HWND], wt.BOOL), ("IsWindowVisible", [wt.HWND], wt.BOOL),
+            ("IsIconic", [wt.HWND], wt.BOOL),
+            ("GetWindowRect", [wt.HWND, ctypes.POINTER(wt.RECT)], wt.BOOL),
+            ("GetDpiForWindow", [wt.HWND], wt.UINT),
+            ("MonitorFromWindow", [wt.HWND, wt.DWORD], wt.HANDLE),
+            ("GetMonitorInfoW", [wt.HANDLE, ctypes.c_void_p], wt.BOOL),
+            ("WindowFromPoint", [wt.POINT], wt.HWND),
+            ("UnhookWinEvent", [wt.HANDLE], wt.BOOL),
+            ("ShowWindow", [wt.HWND, ctypes.c_int], wt.BOOL),
+            ("SetForegroundWindow", [wt.HWND], wt.BOOL),
+            ("GetClipboardSequenceNumber", [], wt.DWORD),
+            ("GetWindow", [wt.HWND, wt.UINT], wt.HWND),
+            ("GetWindowPlacement", [wt.HWND, ctypes.c_void_p], wt.BOOL),
+            ("GetAsyncKeyState", [ctypes.c_int], ctypes.c_short),
+            ("RegisterClipboardFormatW", [wt.LPCWSTR], wt.UINT),
+            ("IsClipboardFormatAvailable", [wt.UINT], wt.BOOL),
+            ("OpenClipboard", [wt.HWND], wt.BOOL), ("CloseClipboard", [], wt.BOOL),
+            ("EmptyClipboard", [], wt.BOOL), ("EnumClipboardFormats", [wt.UINT], wt.UINT),
+            ("GetClipboardData", [wt.UINT], wt.HANDLE),
+            ("SetClipboardData", [wt.UINT, wt.HANDLE], wt.HANDLE),
+            ("OpenInputDesktop", [wt.DWORD, wt.BOOL, wt.DWORD], wt.HANDLE),
+            ("CloseDesktop", [wt.HANDLE], wt.BOOL)):
+        _f = getattr(user32, _name)
+        _f.argtypes, _f.restype = _args, _res
+    kernel32.OpenProcess.restype = wt.HANDLE
+    kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    kernel32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR,
+                                                    ctypes.POINTER(wt.DWORD)]
+    kernel32.CloseHandle.argtypes = [wt.HANDLE]
+    for _name, _args, _res in (("GlobalAlloc", [wt.UINT, ctypes.c_size_t], wt.HANDLE),
+                               ("GlobalLock", [wt.HANDLE], ctypes.c_void_p),
+                               ("GlobalUnlock", [wt.HANDLE], wt.BOOL),
+                               ("GlobalSize", [wt.HANDLE], ctypes.c_size_t),
+                               ("GlobalFree", [wt.HANDLE], wt.HANDLE)):
+        _f = getattr(kernel32, _name)
+        _f.argtypes, _f.restype = _args, _res
+else:  # (elsewhere the module only has to import: PORTING.md)
+    user32 = kernel32 = None
 
 GWL_STYLE, GWL_EXSTYLE = -16, -20
 WS_CAPTION, WS_EX_TOPMOST, WS_EX_NOACTIVATE = 0xC00000, 0x8, 0x08000000

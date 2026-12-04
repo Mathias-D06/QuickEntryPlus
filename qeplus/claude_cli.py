@@ -17,13 +17,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from collections import deque
 
-import pywintypes
-import win32api
-import win32con
-import win32job
+if sys.platform == "win32":  # (elsewhere the module only has to import: PORTING.md)
+    import pywintypes
+    import win32api
+    import win32con
+    import win32job
 from PySide6.QtCore import QObject, Signal
 
 from .settings import DIR
