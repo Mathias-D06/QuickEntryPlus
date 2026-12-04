@@ -179,6 +179,24 @@ confirms the build works.
 3. **Experimental Mac card edition**: branch `feature/mac`, built and self-tested in CI only.
 4. **Release workflow + README**: then the first three-platform release, 1.7.0.
 
+### Phase 2 as built: where it differs from the table above
+
+- **Engines after a crash:** no `PR_SET_PDEATHSIG`. It fires when the *thread* that started a
+  process ends, and engines are started from short-lived threads. Process groups are killed on
+  quit. After a crash, the warm sessions end by themselves at stdin's EOF, and the checks have
+  timeouts.
+- **Global hotkey:** `XGrabKey` (`qeplus/platform/x11keys.py`) only in X11 sessions. Under
+  Wayland, XWayland would deliver grabbed keys only while one of its own windows has focus, so
+  nothing is grabbed there and `QuickEntryPlus --ask` from a desktop shortcut does the job. A
+  one-time note on first start says how. `open_claude_hotkey` stays Windows-only: it focuses
+  Claude's main window.
+- **Duck.ai's sandbox (D13):** no probe. Chromium refuses to run a page without its sandbox, so
+  the existing "Duck.ai couldn't load" path covers it, and `--no-sandbox` is never passed.
+- **Duck.ai's theme:** on Linux, QtWebEngine ignores `--force-dark-mode` and follows the
+  desktop's own light or dark theme.
+- **Dragging the bar:** no message marks the end of a move, so a drag ends after 300 ms
+  without movement. The bar then settles and its position is remembered.
+
 ## 6. Decisions (grilling, 2026-12-04)
 
 | # | Decision |
