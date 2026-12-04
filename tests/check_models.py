@@ -40,8 +40,7 @@ def fake_popen(args, **kw):
 
 
 # only agy_cli's view of subprocess: other libraries (Whisper's) need the real Popen
-agy_cli.subprocess = types.SimpleNamespace(Popen=fake_popen, PIPE=subprocess.PIPE,
-                                           CREATE_NO_WINDOW=subprocess.CREATE_NO_WINDOW)
+agy_cli.subprocess = types.SimpleNamespace(Popen=fake_popen, PIPE=subprocess.PIPE)
 agy_cli.find_agy = lambda: r"C:\fake\agy.exe"
 
 

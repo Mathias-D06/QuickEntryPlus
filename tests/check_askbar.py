@@ -72,6 +72,8 @@ a.claude = FakeClaude()
 toasts, opened = [], []
 a.toast.show_message = toasts.append
 qapp.os.startfile = opened.append
+if qapp.native is not None:  # off Windows: Claude's new chat, pre-filled (PORTING.md, D4)
+    qapp.native.open_new_chat = lambda text: opened.append(text) or True
 w = a.ask
 
 # 2. the hotkey opens the bar with focus and warms Claude
@@ -129,7 +131,10 @@ assert "auth login" in w.view.toPlainText() and not w.busy
 
 # 8. Open in Claude copies the conversation and opens a new chat
 a.ask_open_in_claude()
-assert opened == [qapp.NEW_CHAT] and "**Me:** What is this?" in QGuiApplication.clipboard().text()
+if qapp.native is None:
+    assert opened == [qapp.NEW_CHAT] and "**Me:** What is this?" in QGuiApplication.clipboard().text()
+else:  # the conversation goes into the link instead of the clipboard
+    assert len(opened) == 1 and "**Me:** What is this?" in opened[0], opened
 assert not w.isVisible() and calls[-1] == "stop"
 
 # 9. Esc ends the process and hides; reopening keeps the conversation (it resumes)

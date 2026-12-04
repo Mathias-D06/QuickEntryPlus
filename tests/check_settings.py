@@ -51,9 +51,9 @@ assert json.load(open(path)) == st.DEFAULTS and s.values == st.DEFAULTS and not 
 
 # 3. saving the file reloads it
 with open(path, "w") as f:
-    json.dump({"voice_engine": "windows"}, f)
+    json.dump({"voice_autosend": True}, f)
 pump(1.0)
-assert s["voice_engine"] == "windows" and changes, changes
+assert s["voice_autosend"] is True and changes, changes
 
 # 4. an editor that replaces the file (write a temp file, then rename over it) still reloads
 changes.clear()

@@ -112,8 +112,7 @@ def fake_popen(args, **kw):
                       + args[1:], **kw)
 
 
-ollama_cli.subprocess = types.SimpleNamespace(Popen=fake_popen, PIPE=subprocess.PIPE,
-                                              CREATE_NO_WINDOW=subprocess.CREATE_NO_WINDOW)
+ollama_cli.subprocess = types.SimpleNamespace(Popen=fake_popen, PIPE=subprocess.PIPE)
 ollama_cli.find_ollama = lambda: "ollama.exe"
 os.environ["GEMINI_API_KEY"] = "g"
 local = ollama_cli.OllamaSession(lambda: "gemma3:4b")

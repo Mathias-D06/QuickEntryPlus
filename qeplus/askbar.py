@@ -329,6 +329,8 @@ class Bar(Panel):
                                             ).manhattanLength() >= QApplication.startDragDistance():
             self.pressed_at = None
             self.window().windowHandle().startSystemMove()
+            if sys.platform != "win32":  # (Windows reports its move loop itself)
+                self.window().drag_started()
 
     def mouseReleaseEvent(self, e):
         self.pressed_at = None
@@ -496,6 +498,11 @@ class AskWindow(QWidget):
         self.view_target = 0
         self.ghost = Ghost()
         self.lift = Tween(self, lambda _: self.update())  # deeper shadow while dragged
+        # shortcut: off Windows no message says a drag ended, so it ends once the bar has been
+        # still for 300 ms (holding still mid-drag settles early); a mouse-release hook is the fix
+        self.dragging = False
+        self.drag_end = QTimer(self, singleShot=True, interval=300)
+        self.drag_end.timeout.connect(self.drag_ended)
         self.view_h = Tween(self, self._set_view_height)
         self.reveal = Tween(self, lambda _: self._apply_reveal(), 1.0)  # the card appearing
         self.reveal.finished.connect(self._reveal_done)
@@ -934,19 +941,29 @@ class AskWindow(QWidget):
         super().moveEvent(e)
         if not self.placing and self.bar_pos is not None:  # dragged (or moved by Windows)
             self.bar_pos = self.pos() + QPoint(SHADOW, self._bar_top())
+        if self.dragging:
+            self.drag_end.start()
 
     def nativeEvent(self, kind, message):
         if sys.platform != "win32":  # (an xcb or Cocoa event: no MSG to read)
             return False, 0
         msg = wt.MSG.from_address(int(message))
         if msg.message == WM_ENTERSIZEMOVE:  # Windows' move loop (from startSystemMove)
-            self.tip.hide()
-            self.glide.stop()
-            self.lift.to(1, 120)
+            self.drag_started()
         elif msg.message == WM_EXITSIZEMOVE:
-            self.lift.to(0, 220)
-            self._settle()
+            self.drag_ended()
         return False, 0
+
+    def drag_started(self) -> None:
+        self.tip.hide()
+        self.glide.stop()
+        self.lift.to(1, 120)
+        self.dragging = sys.platform != "win32"  # (there, drag_end times the end)
+
+    def drag_ended(self) -> None:
+        self.dragging = False
+        self.lift.to(0, 220)
+        self._settle()
 
     def _settle(self) -> None:
         """After a drag: keep the bar inside the work area of the monitor it was dropped on,

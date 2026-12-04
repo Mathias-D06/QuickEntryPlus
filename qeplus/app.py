@@ -52,7 +52,12 @@ WATCHER, HOTKEYS, KEY_HOOK, SESSION_WATCH = (
     else (native.PopupWatcher, native.Hotkeys, native.KeyHook, native.SessionWatch))
 clipboard_is_private = (windows_clipboard_is_private if native is None
                         else native.clipboard_is_private)
-open_path = os.startfile if native is None else native.open_path
+
+
+def open_path(target: str):
+    """A file or URL in its default app: os.startfile on Windows (looked up when called, so a
+    check can stub it), the desktop's opener elsewhere."""
+    return os.startfile(target) if native is None else native.open_path(target)
 
 log = logging.getLogger("qeplus")
 

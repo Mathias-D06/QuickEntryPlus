@@ -33,6 +33,8 @@ def pump(s=0.1):
 
 def native(w, message):
     """Deliver a Windows message to the window's native event handler, as Windows would."""
+    if sys.platform != "win32":  # no move-loop messages: the handlers they lead to
+        return (w.drag_started if message == askbar.WM_ENTERSIZEMOVE else w.drag_ended)()
     msg = wt.MSG(int(w.winId()), message, 0, 0)
     return w.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg))
 
