@@ -483,13 +483,22 @@ assert "not with your Claude account" in engines.check_claude()[1]
 engines.auth_status = real_status
 (engines.find_cli, engines.find_ollama) = real[0], real[3]
 # a sign-in window stays open on an error, so you can read it
-real_sub = engines.subprocess
-engines.subprocess = types.SimpleNamespace(Popen=lambda line, **kw: line,
-                                           list2cmdline=subprocess.list2cmdline,
-                                           CREATE_NEW_CONSOLE=subprocess.CREATE_NEW_CONSOLE)
-line = engines.open_terminal([r"C:\Program Files\x\claude.exe", "auth", "login"])
-assert r'"C:\Program Files\x\claude.exe" "auth" "login" || pause"' in line and " /s /c " in line
-engines.subprocess = real_sub
+if sys.platform == "win32":
+    real_sub = engines.subprocess
+    engines.subprocess = types.SimpleNamespace(Popen=lambda line, **kw: line,
+                                               list2cmdline=subprocess.list2cmdline,
+                                               CREATE_NEW_CONSOLE=subprocess.CREATE_NEW_CONSOLE)
+    line = engines.open_terminal([r"C:\Program Files\x\claude.exe", "auth", "login"])
+    assert r'"C:\Program Files\x\claude.exe" "auth" "login" || pause"' in line and " /s /c " in line
+    engines.subprocess = real_sub
+else:  # a terminal running sh: arguments passed as they are, Enter closes it after an error
+    real_popen = subprocess.Popen
+    subprocess.Popen = lambda args, **kw: args
+    try:
+        args = engines.open_terminal(["/opt/x y/claude", "auth", "login"])
+    finally:
+        subprocess.Popen = real_popen
+    assert args[-3:] == ["/opt/x y/claude", "auth", "login"] and "read -r" in " ".join(args), args
 # Local stays local: OLLAMA_HOST only when it's this PC; no options or hosted models
 os.environ["OLLAMA_HOST"] = "https://ollama.example.com"
 assert "OLLAMA_HOST" not in claude_cli.cli_env()
