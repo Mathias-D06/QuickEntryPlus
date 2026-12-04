@@ -19,10 +19,12 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import threading
 from collections import deque
 
 from . import claude_cli
+from .platform import native
 from .claude_cli import RESUME_LOST, ClaudeSession, discard_attachment, valid_session_id
 
 LABEL = "Gemini 4 Hydrogen"
@@ -37,6 +39,8 @@ log = logging.getLogger(__name__)
 
 def find_agy() -> str | None:
     """agy.exe on PATH, else where its installer puts it."""
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        return native.which("agy")
     on_path = shutil.which("agy.exe")
     if on_path:
         return on_path
@@ -97,7 +101,7 @@ class AgySession(ClaudeSession):
             proc = subprocess.Popen(args, cwd=claude_cli.WORKSPACE, env=claude_cli.cli_env(),
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE,
-                                    creationflags=subprocess.CREATE_NO_WINDOW)
+                                    **claude_cli.SPAWN)
         except OSError as e:
             log.error("couldn't start agy: %s", e)
             self.failed.emit(friendly_error(str(e), cli))

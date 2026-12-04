@@ -16,6 +16,7 @@ import math
 import os
 import re
 import secrets
+import sys
 from ctypes import wintypes as wt
 
 from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QPoint, QPointF, QRect, QRectF,
@@ -935,6 +936,8 @@ class AskWindow(QWidget):
             self.bar_pos = self.pos() + QPoint(SHADOW, self._bar_top())
 
     def nativeEvent(self, kind, message):
+        if sys.platform != "win32":  # (an xcb or Cocoa event: no MSG to read)
+            return False, 0
         msg = wt.MSG.from_address(int(message))
         if msg.message == WM_ENTERSIZEMOVE:  # Windows' move loop (from startSystemMove)
             self.tip.hide()

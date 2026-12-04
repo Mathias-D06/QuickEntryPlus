@@ -11,10 +11,11 @@ from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPainterPath, QPen, 
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from . import __version__
+from .platform import native
 from .toolbar import ACCENT
 
 STARTUP_DIR = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs",
-                           "Startup")
+                           "Startup") if native is None else native.AUTOSTART_DIR
 SHORTCUT = "Quick Entry Plus.lnk"
 
 
@@ -55,10 +56,14 @@ def launch_command() -> tuple[str, str, str]:
 
 
 def starts_with_windows(folder: str = STARTUP_DIR) -> bool:
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        return native.starts_at_login(folder)
     return os.path.exists(os.path.join(folder, SHORTCUT))
 
 
 def set_starts_with_windows(enabled: bool, folder: str = STARTUP_DIR) -> None:
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        return native.set_starts_at_login(enabled, folder)
     path = os.path.join(folder, SHORTCUT)
     if not enabled:
         if os.path.exists(path):
@@ -75,6 +80,8 @@ def set_starts_with_windows(enabled: bool, folder: str = STARTUP_DIR) -> None:
 
 def already_running(name: str = "QuickEntryPlus.SingleInstance") -> bool:
     """True if another copy holds the named mutex. The handle is kept for the process lifetime."""
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        return native.already_running()
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.restype = ctypes.c_void_p
     already_running.handle = kernel32.CreateMutexW(None, False, name)
@@ -97,7 +104,7 @@ class Tray(QSystemTrayIcon):
         menu = QMenu()
         self.pause_action = QAction("Pause", menu, checkable=True)
         self.pause_action.toggled.connect(self._paused)
-        self.startup_action = QAction("Start with Windows", menu, checkable=True,
+        self.startup_action = QAction("Start with Windows" if native is None else "Start at login", menu, checkable=True,
                                       checked=starts_with_windows())
         self.startup_action.toggled.connect(self._startup)
         menu.addAction(self.pause_action)

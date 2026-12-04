@@ -20,6 +20,7 @@ from PySide6.QtGui import (QColor, QCursor, QFont, QFontMetrics, QGuiApplication
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QWidget
 
+from .platform import native
 from .win import user32
 if sys.platform == "win32":  # (elsewhere the module only has to import: PORTING.md)
     user32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_ssize_t]
@@ -69,6 +70,8 @@ def animations_enabled() -> bool:
     """The setting, and Windows' Accessibility > Visual effects > Animation effects."""
     if not user_animations:
         return False
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        return native.system_animations()
     on = wt.BOOL(True)
     user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)  # SPI_GETCLIENTAREAANIMATION
     return bool(on.value)
@@ -101,6 +104,8 @@ class Tween(QVariantAnimation):
 
 
 def no_activate(widget: QWidget) -> None:
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        return native.no_activate(widget)
     hwnd = int(widget.winId())
     ex = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
     user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)

@@ -13,11 +13,13 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import threading
 
 from PySide6.QtCore import QObject, Signal
 
 from . import claude_cli
+from .platform import native
 from .agy_cli import find_agy
 from .claude_cli import account_problem, auth_status, cli_env, find_cli
 
@@ -38,6 +40,8 @@ log = logging.getLogger(__name__)
 
 
 def find_ollama() -> str | None:
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        return native.which("ollama")
     on_path = shutil.which("ollama.exe")
     if on_path:
         return on_path
@@ -50,7 +54,7 @@ def _run(args: list[str], timeout: float = 30) -> subprocess.CompletedProcess:
     """A check command, in the kill-on-close job: quitting mid-check leaves nothing behind."""
     proc = subprocess.Popen(args, env=cli_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, encoding="utf-8", errors="replace",
-                            creationflags=subprocess.CREATE_NO_WINDOW)
+                            **claude_cli.SPAWN)
     try:
         claude_cli._contain(proc)
         out, err = proc.communicate(timeout=timeout)
@@ -112,6 +116,8 @@ def check_local(enabled: bool, model: str) -> tuple[bool, str]:
 
 
 def desktop_installed() -> bool:
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        return native.desktop_installed()
     local = os.environ.get("LOCALAPPDATA", "")
     return bool(local and (glob.glob(os.path.join(local, "Packages", "Claude_*"))  # the MSIX app
                            or os.path.isfile(os.path.join(local, "AnthropicClaude",
@@ -223,6 +229,8 @@ def open_terminal(args: list[str]) -> subprocess.Popen:
     """A new console window (Windows Terminal hosts it when that's your default terminal),
     running args with no keys in its environment; on an error it stays open until a key is
     pressed, so you can read it. The caller waits for it to close."""
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        return native.open_terminal(args, cli_env())
     shell = os.environ.get("ComSpec") or "cmd.exe"
     if any('"' in a or "%" in a for a in args):  # (cmd.exe expands %...% even in quotes)
         raise ValueError(f"can't pass {args!r} through cmd.exe safely")

@@ -30,6 +30,13 @@ from PySide6.QtCore import QObject, Signal
 
 from .settings import DIR
 
+if sys.platform == "win32":
+    SPAWN = {"creationflags": subprocess.CREATE_NO_WINDOW}
+    CONTAIN_ERRORS = (OSError, pywintypes.error)
+else:
+    from .platform import native
+    SPAWN, CONTAIN_ERRORS = native.SPAWN, (OSError,)
+
 WORKSPACE = os.path.join(DIR, "workspace")
 ATTACHMENTS = os.path.join(WORKSPACE, "attachments")
 SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
@@ -74,6 +81,8 @@ def valid_session_id(value) -> bool:
 def find_cli() -> str | None:
     """`claude.exe` on PATH (a standalone install), else the newest copy bundled with Claude
     Desktop. Never a claude.cmd/.bat shim: cmd.exe would re-parse our arguments."""
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        return native.which("claude")
     on_path = shutil.which("claude.exe")
     if on_path:
         return on_path
@@ -96,6 +105,8 @@ _JOB_LOCK = threading.Lock()  # (a second job would replace the first, and kill 
 
 def _contain(proc: subprocess.Popen) -> None:
     global _JOB
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        return native.contain(proc)
     with _JOB_LOCK:
         if _JOB is None:
             _JOB = _kill_on_close_job()
@@ -107,13 +118,18 @@ def _contain(proc: subprocess.Popen) -> None:
         win32api.CloseHandle(handle)
 
 
+def login_line(cli: str) -> str:
+    """How to sign in from a terminal: PowerShell's call operator on Windows."""
+    return f'& "{cli}" auth login' if sys.platform == "win32" else f'"{cli}" auth login'
+
+
 def friendly_error(text: str, cli: str | None) -> str:
     """One line telling the user what to do."""
     if cli is None:
         return ("Claude Code isn't installed. Install Claude Desktop (it includes it) "
                 "or Claude Code.")
     if "not logged in" in text.lower() or "/login" in text:
-        return f'Claude Code isn\'t signed in. Run once in a terminal: & "{cli}" auth login'
+        return f'Claude Code isn\'t signed in. Run once in a terminal: {login_line(cli)}'
     if text.strip():
         return text.strip().splitlines()[0][:300]
     return "Claude Code stopped unexpectedly."
@@ -123,7 +139,7 @@ def auth_status(cli: str) -> dict:
     """`claude auth status` as a dict (loggedIn, authMethod, subscriptionType, ...)."""
     proc = subprocess.Popen([cli, "auth", "status"], env=cli_env(), stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                            errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
+                            errors="replace", **SPAWN)
     try:
         _contain(proc)  # (in the kill-on-close job: quitting mid-check leaves nothing behind)
         out, _ = proc.communicate(timeout=30)
@@ -137,11 +153,11 @@ def account_problem(status: dict, cli: str) -> str:
     """'' when Claude Code uses a claude.ai account sign-in (your Pro/Max plan); otherwise what's
     wrong, for the user. A Console login, Bedrock or Vertex would be billed as API use."""
     if not status.get("loggedIn"):
-        return f'Claude Code isn\'t signed in. Run once in a terminal: & "{cli}" auth login'
+        return f'Claude Code isn\'t signed in. Run once in a terminal: {login_line(cli)}'
     method, provider = status.get("authMethod"), status.get("apiProvider", "firstParty")
     if method != "claude.ai" or provider != "firstParty":
         return (f"Claude Code is signed in with {method} ({provider}), not your Claude account, "
-                f'so answers could be billed as API use. Run & "{cli}" auth login and choose '
+                f'so answers could be billed as API use. Run {login_line(cli)} and choose '
                 "your Claude account.")
     return ""
 
@@ -261,14 +277,14 @@ class ClaudeSession(QObject):
         try:
             proc = subprocess.Popen(args, cwd=WORKSPACE, env=cli_env(), stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    creationflags=subprocess.CREATE_NO_WINDOW)
+                                    **SPAWN)
         except OSError as e:
             log.error("couldn't start Claude Code: %s", e)
             self.failed.emit(friendly_error(str(e), cli))
             return
         try:
             _contain(proc)
-        except (OSError, pywintypes.error) as e:  # never run it outside the kill-on-close job
+        except CONTAIN_ERRORS as e:  # never run it outside the kill-on-close job
             log.error("couldn't contain Claude Code: %s", e)
             _kill(proc)
             for pipe in (proc.stdin, proc.stdout, proc.stderr):

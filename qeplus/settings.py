@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import sys
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 
@@ -19,7 +20,11 @@ from .hotkeys import MOD_ALT, MOD_CONTROL, MOD_SHIFT, parse
 from .keyhook import ptt_vk
 from .voice import MODELS
 
-DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "QuickEntryPlus")
+if sys.platform == "win32":
+    DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "QuickEntryPlus")
+else:
+    from .platform import native
+    DIR = native.config_dir()
 PATH = os.path.join(DIR, "settings.json")
 DEFAULTS = {
     "toolbar_position": "auto",  # auto (right of the pop-up, below it if no room) | right | below
@@ -125,6 +130,10 @@ def validate(raw: dict) -> tuple[dict, list[str]]:
                             f"not {value!r}")
         else:
             out[key] = value
+    if sys.platform != "win32" and out["voice_engine"] == "windows":
+        out["voice_engine"] = "whisper"
+        problems.append("voice_engine windows is Windows voice typing (Win+H): "
+                        "using whisper here")
     problems += duplicates(out)
     return out, problems
 

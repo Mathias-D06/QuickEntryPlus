@@ -62,6 +62,8 @@ def own_host(url: QUrl) -> bool:
 
 def mic_blocked_by_windows() -> bool:
     """Windows' privacy switches: microphone access, or desktop apps' access to it, turned off."""
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        return False  # (macOS asks by itself; Linux has no such switch)
     base = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
     for root, key in ((winreg.HKEY_LOCAL_MACHINE, base), (winreg.HKEY_CURRENT_USER, base),
                       (winreg.HKEY_CURRENT_USER, base + r"\NonPackaged")):

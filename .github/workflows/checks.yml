@@ -1,5 +1,6 @@
-# Off Windows the app isn't ported yet (PORTING.md): this only proves every module imports there,
-# so Windows-only code can't creep back into module level.
+# Every module must import on Linux and macOS, and the Linux card edition (PORTING.md) runs its
+# portable checks and self-test under a virtual X server. The Windows checks run on a Windows PC
+# (README); the Mac version isn't written yet.
 name: checks
 
 on:
@@ -27,9 +28,42 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python -c "
-          import importlib, pkgutil, qeplus
-          for m in pkgutil.iter_modules(qeplus.__path__):
-              if not m.name.startswith('_'):
-                  importlib.import_module('qeplus.' + m.name)
-                  print('ok', m.name)
+          import importlib, pkgutil, qeplus, qeplus.platform
+          for pkg in (qeplus, qeplus.platform):
+              for m in pkgutil.iter_modules(pkg.__path__):
+                  if not m.name.startswith('_'):
+                      importlib.import_module(pkg.__name__ + '.' + m.name)
+                      print('ok', pkg.__name__ + '.' + m.name)
           "
+
+  linux:
+    runs-on: ubuntu-22.04  # the oldest system Claude Desktop's Linux beta supports
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: X server, PortAudio, and Qt's and Chromium's libraries
+        run: >
+          sudo apt-get update && sudo apt-get install -y xvfb xauth libportaudio2 libegl1 libgl1
+          libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0
+          libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
+          libxcb-xfixes0 libfontconfig1 libdbus-1-3 libnss3 libxcomposite1 libxdamage1 libxrandr2
+          libxtst6 libasound2
+      - run: pip install -r requirements.txt
+      - name: Portable checks
+        run: |
+          failed=""
+          for c in platform settings no_api askbar motion engines models guest no_script; do
+            echo "::group::check_$c"
+            timeout 600 xvfb-run -a python tests/check_$c.py || failed="$failed $c"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "::error::failed:$failed"; exit 1; fi
+      - name: Self-test (Claude Code isn't installed here, so only that check may fail)
+        if: always()
+        run: |
+          xvfb-run -a python -m qeplus --selftest || true
+          log=~/.config/QuickEntryPlus/qeplus.log
+          grep selftest "$log"
+          ! grep "selftest .* FAIL" "$log" | grep -v "selftest claude code"

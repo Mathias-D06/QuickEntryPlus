@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import time
 
 from PySide6.QtCore import QMimeData, QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QImage
 
 from . import uia
+from .platform import native
 from .win import VK_CONTROL, press, type_text, user32
 
 NEW_CHAT = "claude://claude.ai/new?surface=chat&source=desktop_action"  # from Claude's app.asar
@@ -42,6 +44,10 @@ def put_on_clipboard(image: QImage | None = None, text: str | None = None) -> in
         data.setImageData(image)
     if text is not None:
         data.setText(text)
+    if sys.platform != "win32":  # macOS and Linux: PORTING.md
+        data.setData(native.SECRET_HINT, b"secret")  # clipboard managers skip it
+        QGuiApplication.clipboard().setMimeData(data)
+        return native.clipboard_seq()
     for name, value in PRIVATE_FORMATS.items():
         data.setData(f'application/x-qt-windows-mime;value="{name}"', value)
     QGuiApplication.clipboard().setMimeData(data)

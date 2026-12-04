@@ -14,13 +14,10 @@ import logging
 import os
 import re
 import subprocess
-import sys
 import threading
 import uuid
 from collections import deque
 
-if sys.platform == "win32":  # (elsewhere the module only has to import: PORTING.md)
-    import pywintypes
 
 from . import claude_cli
 from .claude_cli import ClaudeSession, discard_attachment
@@ -77,7 +74,7 @@ class OllamaSession(ClaudeSession):
                                     cwd=claude_cli.WORKSPACE, env=claude_cli.cli_env(),
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE,
-                                    creationflags=subprocess.CREATE_NO_WINDOW)
+                                    **claude_cli.SPAWN)
         except OSError as e:
             log.error("couldn't start Ollama: %s", e)
             for path in images:
@@ -86,7 +83,7 @@ class OllamaSession(ClaudeSession):
             return
         try:
             claude_cli._contain(proc)
-        except (OSError, pywintypes.error) as e:  # never run it outside the kill-on-close job
+        except claude_cli.CONTAIN_ERRORS as e:  # never run it outside the kill-on-close job
             log.error("couldn't contain Ollama: %s", e)
             claude_cli._kill(proc)
             for pipe in (proc.stdin, proc.stdout, proc.stderr):

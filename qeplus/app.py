@@ -37,11 +37,22 @@ from .settings import Settings
 from .tray import Tray, already_running
 from .snip import Snipper
 from .toolbar import MicIndicator, Toast, Toolbar
+from .platform import native
 from .watcher import PopupWatcher, is_app_window
-from .win import (VK_BACK, VK_CONTROL, VK_ESCAPE, VK_LWIN, clipboard_is_private, exe_name,
+from .win import (VK_BACK, VK_CONTROL, VK_ESCAPE, VK_LWIN, exe_name,
                   exe_path, find_windows, input_desktop_ok, is_elevated, is_main_window, is_popup,
                   monitor_right, normal_area, press, rect, restore_clipboard,
                   snapshot_clipboard, text_of, type_text, user32)
+
+from .win import clipboard_is_private as windows_clipboard_is_private
+
+# macOS and Linux: the card edition's stand-ins for the Windows-only parts (PORTING.md, D3)
+WATCHER, HOTKEYS, KEY_HOOK, SESSION_WATCH = (
+    (PopupWatcher, Hotkeys, KeyHook, SessionWatch) if native is None
+    else (native.PopupWatcher, native.Hotkeys, native.KeyHook, native.SessionWatch))
+clipboard_is_private = (windows_clipboard_is_private if native is None
+                        else native.clipboard_is_private)
+open_path = os.startfile if native is None else native.open_path
 
 log = logging.getLogger("qeplus")
 
@@ -49,14 +60,16 @@ log = logging.getLogger("qeplus")
 class App:
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or Settings()
-        self.watcher = PopupWatcher()
+        self.watcher = WATCHER()
         self.toolbar = Toolbar()
         self.toast = Toast()
-        self.snipper = Snipper()
+        # (under Wayland no app may read the screen: the desktop's own screenshot dialog)
+        self.snipper = (native.PortalScreenshot() if native and native.wayland_session()
+                        else Snipper())
         self.deliverer = Deliverer()
         self.recorder = voice.Recorder()
         self.transcriber = voice.Transcriber()
-        self.hotkeys = Hotkeys(int(self.toolbar.winId()), self.settings["hotkeys"])
+        self.hotkeys = HOTKEYS(int(self.toolbar.winId()), self.settings["hotkeys"])
         self.warned_conflicts: set[str] = set()
         # the answer card: our own input bar, opened by a hotkey that is always registered
         self.ask = AskWindow(self.settings["hotkeys"])
@@ -88,13 +101,13 @@ class App:
         self.terminal_timer = QTimer(interval=1000)
         self.terminal_timer.timeout.connect(self.poll_terminals)
         # global hotkeys that are always on (except while paused)
-        self.ask_key = Hotkeys(int(self.ask.winId()), self.global_bindings())
+        self.ask_key = HOTKEYS(int(self.ask.winId()), self.global_bindings())
         self.target = "popup"  # where the next transcript goes: popup | ask | ptt
         self.capture_target = "popup"  # where the next screenshot goes: popup | ask (kept apart,
         # so a capture never re-routes a transcript, or the other way round)
         self.before_ask = 0    # the window you were in when you opened the bar
         clear_attachment_files()
-        self.keyhook = KeyHook()  # push-to-talk and double-tap; installed only if one is on
+        self.keyhook = KEY_HOOK()  # push-to-talk and double-tap; installed only if one is on
         self.mic = MicIndicator()
         self.paused = False
         self.busy = False
@@ -153,7 +166,7 @@ class App:
         # while push-to-talk records: watch for a secure desktop or an admin window in front
         self.ptt_watchdog = QTimer(interval=250)
         self.ptt_watchdog.timeout.connect(self.check_ptt)
-        self.session_watch = SessionWatch(int(self.toolbar.winId()))
+        self.session_watch = SESSION_WATCH(int(self.toolbar.winId()))
         self.session_watch.changed.connect(self.on_session_change)
         self.keyhook.double_tap.connect(lambda: None if self.paused else self.open_ask())
         # ask_key is enabled by apply_settings, once settings.json is read: registering the
@@ -570,7 +583,7 @@ class App:
     def open_ask(self) -> None:
         if self.ask.isVisible() and self.ask.isActiveWindow():
             return
-        fg = user32.GetForegroundWindow()
+        fg = user32.GetForegroundWindow() if native is None else 0
         if fg and is_popup(fg):  # from Claude's pop-up (it hides now): the window before it
             fg = self.watcher.before_popup
         if fg and is_app_window(fg) and not is_own_window(fg):
@@ -863,7 +876,9 @@ class App:
             for path in images:
                 discard_attachment(path)
             return
-        if engine == "desktop" and not claude_window():
+        if engine == "desktop" and native is not None and len(message) > native.NEW_CHAT_LIMIT:
+            engine = "browser"  # too long for Claude's link: copied for the browser instead
+        if engine == "desktop" and native is None and not claude_window():
             if waited or not start_claude():  # not up in time, or can't start: the browser
                 self.do_handoff("browser", message, images, gen=gen)
                 return
@@ -878,6 +893,17 @@ class App:
             discard_attachment(path)
         more = (f" {len(saved)} more screenshot{'s' if len(saved) > 1 else ''} saved to "
                 f"{os.path.dirname(saved[0])}.") if saved else ""
+        if engine == "desktop" and native is not None:  # pre-filled; you press Enter
+            if first is not None:
+                put_on_clipboard(image=first)
+            if not native.open_new_chat(message):
+                self.on_handoff_done(False, "Couldn't open Claude Desktop.")
+                return
+            paste = (" The screenshot is on your clipboard: paste it there with Ctrl+V."
+                     if first is not None else "")
+            self.finish_handoff("Opened in Claude Desktop: check the question there and "
+                                "press Enter." + paste + more)
+            return
         if engine == "desktop":
             self.handoff_note = "Sent to Claude Desktop: the answer appears in the Claude " \
                                 "window." + more
@@ -1266,7 +1292,7 @@ class App:
                 or time.monotonic() - self.clip_changed > 30 or self.ask.context
                 or clipboard_is_private()):
             return
-        self.clip_offered = user32.GetClipboardSequenceNumber()
+        self.clip_offered = clipboard_seq()
         data = QGuiApplication.clipboard().mimeData()
         if data is not None and data.hasImage():
             self.ask.offer_clipboard("image")
@@ -1275,7 +1301,7 @@ class App:
 
     def attach_clipboard(self) -> None:
         self.clip_changed = 0.0  # offered once
-        if (user32.GetClipboardSequenceNumber() != self.clip_offered
+        if (clipboard_seq() != self.clip_offered
                 or clipboard_is_private()):
             self.toast.show_message("The clipboard changed, so nothing was attached.")
             return
@@ -1290,6 +1316,14 @@ class App:
         then open the bar with it as a removable "Selected text" chip."""
         if (self.paused or self.copying_selection
                 or (self.ask.isVisible() and self.ask.isActiveWindow())):
+            return
+        if native is not None:  # what you last highlighted: no keys, clipboard untouched
+            text = native.primary_selection()[:uia.MAX_SELECTION]
+            if text.strip():
+                self.show_selection(text)
+            else:
+                self.open_ask()
+                self.toast.show_message("No text was selected.")
             return
         fg = user32.GetForegroundWindow()
         if is_elevated(fg):  # before anything crosses into it
@@ -1382,11 +1416,16 @@ class App:
 
     def ask_open_in_claude(self) -> None:
         text = self.ask.transcript()
+        if native is not None and native.open_new_chat(text):  # pre-filled with it (D4)
+            self.close_ask()
+            self.toast.show_message("Opened in Claude: check it there and press Enter."
+                                    if text else "Opened Claude.")
+            return
         if text:
             put_on_clipboard(text=text)
         self.close_ask()
         try:
-            os.startfile(NEW_CHAT)
+            open_path(NEW_CHAT)
         except OSError as e:
             log.warning("couldn't open a new chat: %s", e)
             self.toast.show_message("Couldn't open Claude." + (
@@ -1400,7 +1439,7 @@ class App:
         self.toast.show_message("Code copied.")
 
     def ask_attach(self, name: str) -> None:
-        if name == "screenshot":
+        if name == "screenshot" or (name == "window" and native is not None):
             self.capture_target = "ask"
             self.ask.hide()  # out of the way of the selection, and of the capture
             self.snipper.start()
@@ -1579,6 +1618,11 @@ RECENT_MENU_STYLE = """
 """
 
 
+def clipboard_seq() -> int:
+    """Windows' clipboard sequence number; a change counter elsewhere."""
+    return user32.GetClipboardSequenceNumber() if native is None else native.clipboard_seq()
+
+
 def is_own_window(hwnd) -> bool:
     from ctypes import wintypes as wt
 
@@ -1706,6 +1750,20 @@ def window_name(hwnd) -> str:
     return name if len(name) <= 32 else name[:31] + "…"
 
 
+def first_start_note(app: App, tray) -> None:
+    """Off Windows the card has no hotkey of its own yet: once, say how to give it one
+    (and how to reach the settings when the desktop shows no tray icons), D6, D23."""
+    if load_state().get("start_note_seen"):
+        return
+    save_state({"start_note_seen": True})
+    run = native.desktop_exec(native.launch_command() + ["--ask"])
+    note = (f"To open the answer card, add a keyboard shortcut in your desktop's "
+            f"settings that runs: {run}")
+    if not tray.isSystemTrayAvailable():
+        note += ". This desktop shows no tray icons: --settings and --quit do the rest."
+    app.toast.show_message(note)
+
+
 def setup_logging(folder: str) -> str:
     """Rotating log in the settings folder (1 MB x 3), plus the console when there is one."""
     os.makedirs(folder, exist_ok=True)
@@ -1779,6 +1837,8 @@ def selftest() -> int:
 
     def mic():
         import sounddevice as sd
+        if native is not None and not any(d["max_input_channels"] for d in sd.query_devices()):
+            return "skipped (no input device)"
         return sd.query_devices(kind="input")["name"]
 
     def whisper():
@@ -1840,6 +1900,9 @@ def selftest() -> int:
         "pop-up detection": popup_found,
         "claude code": claude_signed_in,
     }
+    if native is not None:  # Windows-only: UI Automation, GDI and the pop-up (PORTING.md)
+        for name in ("ui automation", "screen capture", "pop-up detection"):
+            del checks[name]
     failed = 0
     for name, check in checks.items():
         try:
@@ -1855,12 +1918,17 @@ def main() -> int:
     log_path = setup_logging(settings_module.DIR)
     # QtWebEngine (Duck.ai in Guest mode) needs this before the application exists
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+    if native is not None:
+        native.prefer_xwayland()  # before the QApplication exists (D12)
     if "--selftest" in sys.argv:
         qt = QApplication(sys.argv)  # noqa: F841  (pixmaps and Settings need it)
         return selftest()
-    if already_running():
+    command = next((a for a in sys.argv[1:] if native and a in native.COMMANDS), "")
+    if already_running() if native is None else native.already_running(command):
         log.info("another copy is already running; exiting")
         return 0
+    if command == "--quit":
+        return 0  # nothing running to quit
     guest_module.purge_pending()  # a Clear Guest data that had to wait for a restart
     qt = QApplication(sys.argv)
     qt.setQuitOnLastWindowClosed(False)
@@ -1892,12 +1960,23 @@ def main() -> int:
         app.ask_key.disable()
         app.hotkeys.disable()
         app.watcher.stop()
+        if commands is not None:
+            commands.stop()
         tray.hide()
         qt.quit()
 
     tray.pause_toggled.connect(app.set_paused)
-    tray.open_settings.connect(lambda: os.startfile(app.settings.path))
-    tray.open_log.connect(lambda: os.startfile(log_path))
+    tray.open_settings.connect(lambda: open_path(app.settings.path))
+    tray.open_log.connect(lambda: open_path(log_path))
+    commands = None
+    if native is not None:  # `QuickEntryPlus --ask` and friends, from a second copy
+        actions = {"--ask": app.toggle_ask, "--selection": app.ask_about_selection,
+                   "--settings": lambda: open_path(app.settings.path), "--quit": quit_app}
+        commands = native.Commands()
+        commands.received.connect(lambda c: actions[c]())
+        if command:  # this copy was started with one
+            QTimer.singleShot(300, actions[command])
+        first_start_note(app, tray)
     tray.reset_position.connect(app.ask.reset_position)
     tray.engine_setup.connect(app.show_engine_setup)
     tray.clear_guest.connect(app.confirm_clear_guest)
