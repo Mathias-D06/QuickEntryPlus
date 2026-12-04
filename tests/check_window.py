@@ -5,6 +5,12 @@ mocked, so nothing is pasted anywhere.
 Run: .venv\\Scripts\\python tests\\check_window.py
 """
 
+import sys  # noqa: E402
+
+if sys.platform != "win32":
+    print("check_window: SKIP (Windows only: PORTING.md)")
+    sys.exit(0)
+
 import os
 import sys
 import time

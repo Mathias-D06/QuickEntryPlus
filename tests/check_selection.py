@@ -4,6 +4,12 @@ test window, focuses Claude's main window, and sets the clipboard from a second 
 Run from PowerShell: .venv\\Scripts\\python tests\\check_selection.py
 """
 
+import sys  # noqa: E402
+
+if sys.platform != "win32":
+    print("check_selection: SKIP (Windows only: PORTING.md)")
+    sys.exit(0)
+
 import os
 import subprocess
 import sys

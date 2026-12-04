@@ -4,6 +4,12 @@ from temporary copies.
 Run: .venv\\Scripts\\python tests\\check_shortcuts.py
 """
 
+import sys  # noqa: E402
+
+if sys.platform != "win32":
+    print("check_shortcuts: SKIP (Windows only: PORTING.md)")
+    sys.exit(0)
+
 import json
 import os
 import sys

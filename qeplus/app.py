@@ -47,9 +47,10 @@ from .win import (VK_BACK, VK_CONTROL, VK_ESCAPE, VK_LWIN, exe_name,
 from .win import clipboard_is_private as windows_clipboard_is_private
 
 # macOS and Linux: the card edition's stand-ins for the Windows-only parts (PORTING.md, D3)
-WATCHER, HOTKEYS, KEY_HOOK, SESSION_WATCH = (
-    (PopupWatcher, Hotkeys, KeyHook, SessionWatch) if native is None
-    else (native.PopupWatcher, native.Hotkeys, native.KeyHook, native.SessionWatch))
+WATCHER, HOTKEYS, GLOBAL_HOTKEYS, KEY_HOOK, SESSION_WATCH = (
+    (PopupWatcher, Hotkeys, Hotkeys, KeyHook, SessionWatch) if native is None
+    else (native.PopupWatcher, native.Hotkeys, native.GlobalHotkeys, native.KeyHook,
+          native.SessionWatch))
 clipboard_is_private = (windows_clipboard_is_private if native is None
                         else native.clipboard_is_private)
 
@@ -106,7 +107,7 @@ class App:
         self.terminal_timer = QTimer(interval=1000)
         self.terminal_timer.timeout.connect(self.poll_terminals)
         # global hotkeys that are always on (except while paused)
-        self.ask_key = HOTKEYS(int(self.ask.winId()), self.global_bindings())
+        self.ask_key = GLOBAL_HOTKEYS(int(self.ask.winId()), self.global_bindings())
         self.target = "popup"  # where the next transcript goes: popup | ask | ptt
         self.capture_target = "popup"  # where the next screenshot goes: popup | ask (kept apart,
         # so a capture never re-routes a transcript, or the other way round)
@@ -472,8 +473,10 @@ class App:
 
     def global_bindings(self) -> dict[str, str]:
         s = self.settings
-        return {"ask": s["ask_hotkey"], "open_claude": s["open_claude_hotkey"],
-                "ask_selection": s["ask_selection_hotkey"]}  # "" leaves one unregistered
+        # "" leaves one unregistered (focusing Claude's main window is Windows-only)
+        return {"ask": s["ask_hotkey"],
+                "open_claude": s["open_claude_hotkey"] if native is None else "",
+                "ask_selection": s["ask_selection_hotkey"]}
 
     def on_global_hotkey(self, name: str) -> None:
         log.info("global hotkey: %s", name)

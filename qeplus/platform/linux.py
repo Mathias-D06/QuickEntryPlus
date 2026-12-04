@@ -23,9 +23,9 @@ __all__ = ["COMMANDS", "SPAWN", "Commands", "already_running", "contain", "open_
            "config_dir", "desktop_installed", "new_chat_url", "open_new_chat", "clipboard_seq",
            "clipboard_is_private", "primary_selection", "no_activate", "system_animations",
            "open_terminal", "launch_command", "desktop_exec", "starts_at_login",
-           "set_starts_at_login", "mic_blocked", "PortalScreenshot"]
-# shortcut: no global hotkey of its own yet, only `--ask` from a desktop shortcut (D6); XGrabKey
-# for X11 sessions is the next step
+           "set_starts_at_login", "mic_blocked", "PortalScreenshot", "GlobalHotkeys"]
+from .x11keys import GlobalHotkeys  # noqa: E402  (X11; under Wayland, --ask: D6)
+
 PopupWatcher, Hotkeys, KeyHook, SessionWatch = (NullWatcher, NullHotkeys, NullKeyHook,
                                                 NullSessionWatch)
 NEW_CHAT_LIMIT = 14_000  # characters: Claude Desktop truncates a longer ?q= prompt

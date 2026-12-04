@@ -3,6 +3,12 @@
 Run: .venv\\Scripts\\python tests\\check_deliver.py   (no Claude needed; input is mocked)
 """
 
+import sys  # noqa: E402
+
+if sys.platform != "win32":
+    print("check_deliver: SKIP (Windows only: PORTING.md)")
+    sys.exit(0)
+
 import os
 import sys
 import time

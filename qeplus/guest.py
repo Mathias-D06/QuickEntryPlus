@@ -82,8 +82,6 @@ def _web():
     flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
     if "--force-dark-mode" not in flags:
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " --force-dark-mode").strip()
-    if sys.platform != "win32" and QApplication.instance():  # (there it follows Qt's scheme)
-        QApplication.styleHints().setColorScheme(Qt.ColorScheme.Dark)
     from PySide6 import QtWebEngineCore, QtWebEngineWidgets
     return QtWebEngineCore, QtWebEngineWidgets
 

@@ -4,6 +4,12 @@ The hook ignores synthetic input by design, so a physical key test is manual (se
 Run: .venv\\Scripts\\python tests\\check_keys.py
 """
 
+import sys  # noqa: E402
+
+if sys.platform != "win32":
+    print("check_keys: SKIP (Windows only: PORTING.md)")
+    sys.exit(0)
+
 import os
 import sys
 import time

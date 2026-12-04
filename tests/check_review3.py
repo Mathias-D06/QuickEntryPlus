@@ -5,6 +5,12 @@ the end) and briefly a second Python process to copy things the way another app 
 Run from PowerShell: .venv\\Scripts\\python tests\\check_review3.py
 """
 
+import sys  # noqa: E402
+
+if sys.platform != "win32":
+    print("check_review3: SKIP (Windows only: PORTING.md)")
+    sys.exit(0)
+
 import contextlib
 import ctypes
 import inspect

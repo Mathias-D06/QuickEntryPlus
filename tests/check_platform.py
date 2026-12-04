@@ -142,4 +142,29 @@ if board.supportsSelection():
 else:
     print("  (no PRIMARY selection on this platform plugin: step 9 skipped)")
 
+# 10. the card's hotkey on X11: a real key press through the X server fires it once, a combo
+# that's taken is reported, and released grabs fire nothing
+from qeplus.platform import x11keys  # noqa: E402
+
+assert x11keys.keysym(ord("Q")) == ord("q") and x11keys.keysym(0x70) == 0xFFBE
+assert x11keys.x_mods(x11keys.MOD_CONTROL | x11keys.MOD_ALT) == x11keys.CONTROL | x11keys.MOD1
+keys = x11keys.GlobalHotkeys(0, {"ask": "Ctrl+Alt+Shift+F9", "ask_selection": ""})
+if keys.display and native.which("xdotool"):
+    fired, taken = [], []
+    keys.triggered.connect(fired.append)
+    keys.enable()
+    other = x11keys.GlobalHotkeys(0, {"ask": "Ctrl+Alt+Shift+F9"})  # a second app, same combo
+    other.conflict.connect(taken.append)
+    other.enable()
+    assert taken == ["Ctrl+Alt+Shift+F9"] and not other.grabs, taken
+    subprocess.run(["xdotool", "key", "ctrl+alt+shift+F9"], check=True)
+    pump(0.5)
+    assert fired == ["ask"], fired
+    keys.disable()
+    subprocess.run(["xdotool", "key", "ctrl+alt+shift+F9"], check=True)
+    pump(0.5)
+    assert fired == ["ask"], fired
+else:
+    print("  (no X11 display or no xdotool: step 10 skipped)")
+
 print("platform layer: all checks passed")

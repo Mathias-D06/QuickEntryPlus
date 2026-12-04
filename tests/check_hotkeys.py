@@ -4,6 +4,12 @@ else reacts to it) instead of the real Alt+S/W/M.
 Run: .venv\\Scripts\\python tests\\check_hotkeys.py
 """
 
+import sys  # noqa: E402
+
+if sys.platform != "win32":
+    print("check_hotkeys: SKIP (Windows only: PORTING.md)")
+    sys.exit(0)
+
 import os
 import sys
 import time

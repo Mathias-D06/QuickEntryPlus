@@ -143,38 +143,39 @@ orphan = shot("capture-2.png")
 local.ask("no ollama", [orphan])
 assert errors and "isn't installed" in errors[-1] and not os.path.exists(orphan)
 
-# 4. Claude Desktop delivery: text only, then Enter; with an image, paste then Enter; and never
-# Enter if the chat box isn't the one in front any more
-d = deliver.Deliverer()
-pressed, typed, results = [], [], []
-deliver.press, deliver.type_text = (lambda *k: pressed.append(k)), typed.append
-deliver.os = types.SimpleNamespace(startfile=lambda url: None)
-guard = {"ok": True}
-d._guard = lambda: guard["ok"]
-d.done.connect(lambda good, msg: results.append((good, msg)))
-d.start(None, "line one\nline two", send=True)
-pump(1.5, until=lambda: results)
-assert typed == ["line one line two"] and pressed == [(deliver.VK_RETURN,)], (typed, pressed)
-pressed.clear(), typed.clear(), results.clear()
-img = QImage(4, 4, QImage.Format.Format_RGB32)
-d.start(img, "with a picture", send=True)
-pump(1.5, until=lambda: results)
-assert pressed == [(deliver.VK_CONTROL, ord("V")), (deliver.VK_RETURN,)], pressed
-pressed.clear(), results.clear()
-d.start(None, "x", send=True)
-pump(0.25)
-guard["ok"] = False  # focus moved before Enter
-pump(1.5, until=lambda: results)
-assert pressed == [] and results and not results[-1][0], (pressed, results)
-assert "pop-up" not in results[-1][1], "sent from the card: the question isn't in the pop-up"
-guard["ok"] = True
-old = d.gen
-d.start(None, "y", send=True)
-d._paste(old)  # a timer left from an earlier delivery does nothing
-d._send(old)
-assert pressed == [], pressed
-d.cancel()
-assert deliver.typing_time("") == 150 and deliver.typing_time("x" * 10**6) == 10_000
+if sys.platform == "win32":  # (off Windows: the hand-off types nothing)
+    # 4. Claude Desktop delivery: text only, then Enter; with an image, paste then Enter; and never
+    # Enter if the chat box isn't the one in front any more
+    d = deliver.Deliverer()
+    pressed, typed, results = [], [], []
+    deliver.press, deliver.type_text = (lambda *k: pressed.append(k)), typed.append
+    deliver.os = types.SimpleNamespace(startfile=lambda url: None)
+    guard = {"ok": True}
+    d._guard = lambda: guard["ok"]
+    d.done.connect(lambda good, msg: results.append((good, msg)))
+    d.start(None, "line one\nline two", send=True)
+    pump(1.5, until=lambda: results)
+    assert typed == ["line one line two"] and pressed == [(deliver.VK_RETURN,)], (typed, pressed)
+    pressed.clear(), typed.clear(), results.clear()
+    img = QImage(4, 4, QImage.Format.Format_RGB32)
+    d.start(img, "with a picture", send=True)
+    pump(1.5, until=lambda: results)
+    assert pressed == [(deliver.VK_CONTROL, ord("V")), (deliver.VK_RETURN,)], pressed
+    pressed.clear(), results.clear()
+    d.start(None, "x", send=True)
+    pump(0.25)
+    guard["ok"] = False  # focus moved before Enter
+    pump(1.5, until=lambda: results)
+    assert pressed == [] and results and not results[-1][0], (pressed, results)
+    assert "pop-up" not in results[-1][1], "sent from the card: the question isn't in the pop-up"
+    guard["ok"] = True
+    old = d.gen
+    d.start(None, "y", send=True)
+    d._paste(old)  # a timer left from an earlier delivery does nothing
+    d._send(old)
+    assert pressed == [], pressed
+    d.cancel()
+    assert deliver.typing_time("") == 150 and deliver.typing_time("x" * 10**6) == 10_000
 
 # --- the app -----------------------------------------------------------------------------
 a = qapp.App(settings_file())
@@ -239,89 +240,126 @@ assert "second question" not in a.gemini.fallback, "the retried question went tw
 a.gemini.failed.emit("Gemini 4 Hydrogen couldn't answer that.")  # ordinary error: shown
 assert "couldn't answer" in w.turns[-1][2]
 
-# 7. nothing answers in the card: Claude Desktop, after one click
-status.update({"claude": (False, "Claude isn't signed in"), "gemini": no, "local": no,
-               "desktop": ok})
-qapp.claude_window = lambda: True  # Claude Desktop is running
-asked.clear()
-ask("desktop question")
-assert not asked and not w.notice.isHidden(), "it must ask before leaving the card"
-assert "Claude Desktop" in w.notice.findChild(QLabel).text()
+if sys.platform == "win32":  # (off Windows: the pre-filled link)
+    # 7. nothing answers in the card: Claude Desktop, after one click
+    status.update({"claude": (False, "Claude isn't signed in"), "gemini": no, "local": no,
+                   "desktop": ok})
+    qapp.claude_window = lambda: True  # Claude Desktop is running
+    asked.clear()
+    ask("desktop question")
+    assert not asked and not w.notice.isHidden(), "it must ask before leaving the card"
+    assert "Claude Desktop" in w.notice.findChild(QLabel).text()
 
 
-def click(label):
-    pump(0.05)
-    next(b for b in w.notice.findChildren(QPushButton) if b.text() == label).click()
+    def click(label):
+        pump(0.05)
+        next(b for b in w.notice.findChildren(QPushButton) if b.text() == label).click()
 
 
-click("Cancel")
-assert w.turns[-1][1] == "*Not sent.*" and not handed
-ask("desktop question")
-w.notice_tick.setChecked(True)
-qapp.uia = types.SimpleNamespace(focused_text=lambda: "")  # the pop-up is empty
-click("Send")
-assert handed[0] == "popup" and handed[1][0] == "typed", handed
-typed_text = handed[1][1]
-assert typed_text.endswith("My question now: desktop question"), typed_text
-assert "Our conversation so far" in typed_text and "first question" in typed_text, \
-    "mid-conversation, the conversation goes along"
-assert "Claude window" not in w.turns[-1][1], "'Sent' only once it's sent"
-assert qapp.load_state().get("handoff_ok") is True
-pump(0.3 + len(typed_text) / 4000)  # Enter once the typing has landed, into the pop-up only
-assert handed[-1] == ("press", (deliver.VK_RETURN,)), handed
-assert "Claude window" in w.turns[-1][1]
-pump(0.4)
-handed.clear()
-# your own draft in the pop-up is never sent along: a new chat instead
-a.open_ask()
-pump(0.3)
-qapp.uia = types.SimpleNamespace(focused_text=lambda: "my own draft")
-ask("not into a draft")
-assert handed[0] == "popup" and handed[1][0] == "chat" and handed[1][3], handed
-assert not any(h[0] == "typed" for h in handed[1:] if isinstance(h, tuple))
-a.on_handoff_done(False, "Couldn't find Claude's chat box.")  # the new chat failed
-assert "still in the card" in w.turns[-1][2] and not w.busy and a.pending is None
-qapp.uia = types.SimpleNamespace(focused_text=lambda: "")
-handed.clear()
-# Esc while a hand-off waits: nothing is typed or sent later
-a.open_ask()
-pump(0.3)
-a.with_popup = lambda action, give_up: QTimer.singleShot(100, action)
-ask("cancelled")
-a.close_ask()
-pump(0.4)
-assert handed == [], handed
-a.with_popup = lambda action, give_up: handed.append("popup") or action()
-a.open_ask()
-pump(0.3)
-image = shot("capture-3.png")
-w.attachments = [image]
-ask("with a screenshot")  # "don't ask again": straight to a new chat, image pasted, Enter
-assert handed and handed[0][0] == "chat" and handed[0][1] and handed[0][3], handed
-assert not os.path.exists(image), "the screenshot is on the clipboard now, not on disk"
-a.on_handoff_done(True, "")
-assert "Claude window" in w.turns[-1][1]
-pump(0.4)
+    click("Cancel")
+    assert w.turns[-1][1] == "*Not sent.*" and not handed
+    ask("desktop question")
+    w.notice_tick.setChecked(True)
+    qapp.uia = types.SimpleNamespace(focused_text=lambda: "")  # the pop-up is empty
+    click("Send")
+    assert handed[0] == "popup" and handed[1][0] == "typed", handed
+    typed_text = handed[1][1]
+    assert typed_text.endswith("My question now: desktop question"), typed_text
+    assert "Our conversation so far" in typed_text and "first question" in typed_text, \
+        "mid-conversation, the conversation goes along"
+    assert "Claude window" not in w.turns[-1][1], "'Sent' only once it's sent"
+    assert qapp.load_state().get("handoff_ok") is True
+    pump(0.3 + len(typed_text) / 4000)  # Enter once the typing has landed, into the pop-up only
+    assert handed[-1] == ("press", (deliver.VK_RETURN,)), handed
+    assert "Claude window" in w.turns[-1][1]
+    pump(0.4)
+    handed.clear()
+    # your own draft in the pop-up is never sent along: a new chat instead
+    a.open_ask()
+    pump(0.3)
+    qapp.uia = types.SimpleNamespace(focused_text=lambda: "my own draft")
+    ask("not into a draft")
+    assert handed[0] == "popup" and handed[1][0] == "chat" and handed[1][3], handed
+    assert not any(h[0] == "typed" for h in handed[1:] if isinstance(h, tuple))
+    a.on_handoff_done(False, "Couldn't find Claude's chat box.")  # the new chat failed
+    assert "still in the card" in w.turns[-1][2] and not w.busy and a.pending is None
+    qapp.uia = types.SimpleNamespace(focused_text=lambda: "")
+    handed.clear()
+    # Esc while a hand-off waits: nothing is typed or sent later
+    a.open_ask()
+    pump(0.3)
+    a.with_popup = lambda action, give_up: QTimer.singleShot(100, action)
+    ask("cancelled")
+    a.close_ask()
+    pump(0.4)
+    assert handed == [], handed
+    a.with_popup = lambda action, give_up: handed.append("popup") or action()
+    a.open_ask()
+    pump(0.3)
+    image = shot("capture-3.png")
+    w.attachments = [image]
+    ask("with a screenshot")  # "don't ask again": straight to a new chat, image pasted, Enter
+    assert handed and handed[0][0] == "chat" and handed[0][1] and handed[0][3], handed
+    assert not os.path.exists(image), "the screenshot is on the clipboard now, not on disk"
+    a.on_handoff_done(True, "")
+    assert "Claude window" in w.turns[-1][1]
+    pump(0.4)
 
-# Claude Desktop not running and can't be started: straight to the browser, no waiting
-qapp.claude_window = lambda: False
-qapp.start_claude = lambda: False
-waited = []
-a.wait_for_claude = lambda then, gen, tries=0: waited.append(1) or then(False)
-a.open_ask()
-pump(0.3)
-ask("no desktop")
-assert opened and opened[-1] == "https://claude.ai/new" and not waited, (opened, waited)
-assert QGuiApplication.clipboard().text().endswith("no desktop") and "Ctrl+V" in toasts[-1]
-pump(0.4)
-# it starts, but its window never shows: the browser after the wait
-qapp.start_claude = lambda: True
-opened.clear()
-a.open_ask()
-pump(0.3)
-ask("slow desktop")
-assert waited and opened == ["https://claude.ai/new"], (waited, opened)
-pump(0.4)
+    # Claude Desktop not running and can't be started: straight to the browser, no waiting
+    qapp.claude_window = lambda: False
+    qapp.start_claude = lambda: False
+    waited = []
+    a.wait_for_claude = lambda then, gen, tries=0: waited.append(1) or then(False)
+    a.open_ask()
+    pump(0.3)
+    ask("no desktop")
+    assert opened and opened[-1] == "https://claude.ai/new" and not waited, (opened, waited)
+    assert QGuiApplication.clipboard().text().endswith("no desktop") and "Ctrl+V" in toasts[-1]
+    pump(0.4)
+    # it starts, but its window never shows: the browser after the wait
+    qapp.start_claude = lambda: True
+    opened.clear()
+    a.open_ask()
+    pump(0.3)
+    ask("slow desktop")
+    assert waited and opened == ["https://claude.ai/new"], (waited, opened)
+    pump(0.4)
+else:  # macOS and Linux: Claude Desktop's new chat, pre-filled; you press Enter there (D4)
+    status.update({"claude": (False, "Claude isn't signed in"), "gemini": no, "local": no,
+                   "desktop": ok})
+    asked.clear()
+    prefilled = []
+    qapp.native.open_new_chat = lambda text: prefilled.append(text) or True
+
+    def click(label):
+        pump(0.05)
+        next(b for b in w.notice.findChildren(QPushButton) if b.text() == label).click()
+
+    ask("desktop question")
+    assert not asked and not w.notice.isHidden(), "it must ask before leaving the card"
+    click("Cancel")
+    assert w.turns[-1][1] == "*Not sent.*" and not prefilled
+    ask("desktop question")
+    w.notice_tick.setChecked(True)
+    click("Send")
+    assert len(prefilled) == 1 and prefilled[0].endswith("My question now: desktop question"), \
+        prefilled
+    assert "first question" in prefilled[0], "mid-conversation, the conversation goes along"
+    assert "press Enter" in w.turns[-1][1] and not handed, (w.turns[-1], handed)
+    pump(0.4)
+    a.open_ask()  # a screenshot waits on the clipboard; nothing is typed or pressed
+    pump(0.3)
+    w.attachments = [shot("capture-8.png")]
+    ask("with a picture")
+    assert prefilled[-1].endswith("with a picture") and "Ctrl+V" in w.turns[-1][1]
+    assert QGuiApplication.clipboard().mimeData().hasImage() and not handed
+    pump(0.4)
+    opened.clear()  # too long for Claude's link: copied for the browser instead
+    a.open_ask()
+    pump(0.3)
+    ask("x" * (qapp.native.NEW_CHAT_LIMIT + 1))
+    assert opened == ["https://claude.ai/new"] and len(prefilled) == 2, opened
+    pump(0.4)
 
 # 8. the browser, for Gemini; several screenshots: the first on the clipboard, the rest saved
 status["desktop"] = no
