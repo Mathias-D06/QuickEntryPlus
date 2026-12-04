@@ -33,7 +33,7 @@ def _time(v) -> bool:
 
 def _valid(s) -> bool:
     return (isinstance(s, dict) and valid_session_id(s.get("id"))
-            and isinstance(s.get("title"), str)
+            and isinstance(s.get("title"), str) and isinstance(s.get("backend", ""), str)
             and _time(s.get("created")) and _time(s.get("updated"))
             and isinstance(s.get("turns"), list) and 0 < len(s["turns"]) <= MAX_TURNS
             and all(isinstance(t, list) and len(t) == 3

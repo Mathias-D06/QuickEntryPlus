@@ -19,6 +19,7 @@ from ctypes import wintypes as wt
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from isolate import settings_file  # noqa: E402  (no real AppData, clipboard put back)
 import comtypes  # noqa: E402
 import pywintypes  # noqa: E402
 from PySide6.QtCore import Qt, QUrl  # noqa: E402
@@ -209,7 +210,8 @@ content = logged()[-1]["msg"]["message"]["content"]
 assert [c["type"] for c in content] == ["image", "image", "text"], content
 assert not os.path.exists(inside) and os.path.exists(outside)
 s.stop()
-# N-07: a send that fails (dead pipe) keeps the screenshot
+# N-07: a send that fails (dead pipe) fails the question; its screenshot is deleted anyway
+# (nothing reads it again: a retry has its own copy)
 keep = os.path.join(claude_cli.ATTACHMENTS, "keep.png")
 with open(keep, "wb") as f:
     f.write(b"\x89PNG fake")
@@ -217,7 +219,7 @@ s, got = new_session()
 s.start()
 s.proc.stdin.close()
 s.ask("look", [keep])
-assert pump_until(lambda: got["failed"]) and os.path.exists(keep), got
+assert pump_until(lambda: got["failed"]) and not os.path.exists(keep), got
 s.stop()
 print("N-07 ok")
 
@@ -408,7 +410,7 @@ print("N-11 ok")
 
 # --- the app ---------------------------------------------------------------------------
 qapp.ATTACHMENTS = claude_cli.ATTACHMENTS
-a = qapp.App()
+a = qapp.App(settings_file())
 a.keyhook.stop()
 toasts, pressed, typed, saves = [], [], [], []
 a.toast.show_message = toasts.append
@@ -440,7 +442,11 @@ class FakeRecorder:
 
 
 class FakeClaude:
-    busy, session_id, fallback = False, None, ""
+    busy = False
+    seen, problem, handover, fallback, session_id = 0, "", False, "", None
+
+    def hand_over(self, transcript):
+        pass
 
     def start(self):
         pass
@@ -555,7 +561,7 @@ a.set_paused(True)
 a.keyhook.stop()
 assert not a.recorder.recording and a.target == "popup" and not transcribed
 assert not a.deliverer.active
-a.deliverer._paste()
+a.deliverer._paste(a.deliverer.gen)
 assert pressed == [], "pasted while paused"
 opened = []
 with patched(a, open_popup=lambda: opened.append(1)):

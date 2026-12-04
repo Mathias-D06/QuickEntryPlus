@@ -61,7 +61,7 @@ class KeyLogic:
 
     def reset(self) -> None:
         """Forget held keys and half-made taps (after lock, sleep, or a reconfigure)."""
-        self.shifts: set[int] = set()   # left, right and generic Shift tracked separately
+        self.shifts: dict[int, float] = {}  # left, right, generic Shift: last key-down/repeat
         self.mods_down: dict[int, float] = {}  # other held modifiers: last key-down (or repeat)
         self.ptt_active = False
         self.esc_swallowed = False
@@ -85,7 +85,10 @@ class KeyLogic:
 
     def _event(self, vk: int, down: bool, t: float) -> tuple[bool, str | None]:
         if vk in SHIFTS:
-            (self.shifts.add if down else self.shifts.discard)(vk)
+            if down:
+                self.shifts[vk] = t
+            else:
+                self.shifts.pop(vk, None)
         if vk in MODIFIER_KEYS and vk not in self.tap:
             if down:
                 self.mods_down[vk] = t
@@ -95,7 +98,8 @@ class KeyLogic:
             if down:
                 if self.ptt_active:
                     return True, None  # auto-repeat while held
-                if self.shifts:
+                # (held keys repeat: one not seen lately had its key-up hidden from us)
+                if any(t - seen < HELD_FRESH for seen in self.shifts.values()):
                     return False, None  # Shift+Caps Lock: the normal toggle
                 self.ptt_active = True
                 return True, "ptt_down"
@@ -189,6 +193,8 @@ class KeyHook(QObject):
 
     def _run(self, ready: threading.Event) -> None:
         self.thread_id = kernel32.GetCurrentThreadId()
+        msg = wt.MSG()
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)  # PM_NOREMOVE: makes its queue
         hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._proc,
                                         kernel32.GetModuleHandleW(None), 0)
         ready.set()
@@ -198,7 +204,6 @@ class KeyHook(QObject):
             self.thread = None
             return
         log.info("keyboard hook installed")
-        msg = wt.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             pass  # LL hooks are called from this loop
         user32.UnhookWindowsHookEx(hook)

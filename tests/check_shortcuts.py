@@ -11,6 +11,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from isolate import settings_file  # noqa: E402  (no real AppData, clipboard put back)
 from PySide6.QtGui import QKeySequence  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -29,7 +30,7 @@ def pump(s=0.1):
 
 # 1. no global hotkey is registered until settings.json has been read (the defaults could hold
 # a combo Claude uses on this PC)
-a = qapp.App()
+a = qapp.App(settings_file())
 assert not a.ask_key.active, "registered the default hotkeys before reading settings"
 a.apply_settings()
 assert a.ask_key.active

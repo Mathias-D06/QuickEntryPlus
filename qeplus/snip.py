@@ -82,7 +82,12 @@ class Snipper(QObject):
         self.overlays: list[_Overlay] = []
 
     def start(self) -> None:
+        if self.overlays:  # already selecting (a double press): keep that one
+            return
         self.overlays = [_Overlay(self, s) for s in QGuiApplication.screens()]
+        if not self.overlays:  # (screens can be momentarily gone while monitors switch)
+            self.cancelled.emit()
+            return
         for o in self.overlays:
             o.show()
         under_cursor = QGuiApplication.screenAt(QCursor.pos())
@@ -106,5 +111,11 @@ class Snipper(QObject):
     def finish(self, screen, rect: QRect) -> None:
         self._close()
         # wait for the overlay to leave the screen before grabbing what's under it
-        QTimer.singleShot(150, lambda: self.captured.emit(
-            screen.grabWindow(0, rect.x(), rect.y(), rect.width(), rect.height()).toImage()))
+        def grab():
+            if screen not in QGuiApplication.screens():  # unplugged meanwhile
+                self.cancelled.emit()
+                return
+            self.captured.emit(
+                screen.grabWindow(0, rect.x(), rect.y(), rect.width(), rect.height()).toImage())
+
+        QTimer.singleShot(150, grab)

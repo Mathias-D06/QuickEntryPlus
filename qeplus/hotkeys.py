@@ -24,7 +24,8 @@ MODIFIERS = {"alt": MOD_ALT, "ctrl": MOD_CONTROL, "control": MOD_CONTROL, "shift
              "win": MOD_WIN}
 MODIFIER_VKS = (0x10, 0x11, 0x12, 0x5B, 0x5C)  # Shift, Ctrl, Alt, left/right Win
 NAMED_KEYS = {"space": 0x20, "tab": 0x09, "enter": 0x0D}
-QT_NAMES = {"win": "Meta", "control": "Ctrl"}  # Qt's spelling, for QKeySequence
+QT_NAMES = {"win": "Meta", "control": "Ctrl", "enter": "Return"}  # Qt's spelling, for
+# QKeySequence (Qt's "Enter" is the numpad key)
 RELEASE_TIMEOUT = 2.0  # seconds
 user32.RegisterHotKey.argtypes = [wt.HWND, ctypes.c_int, wt.UINT, wt.UINT]
 user32.UnregisterHotKey.argtypes = [wt.HWND, ctypes.c_int]

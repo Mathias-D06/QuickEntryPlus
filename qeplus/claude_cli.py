@@ -46,12 +46,22 @@ log = logging.getLogger(__name__)
 
 
 def cli_env() -> dict[str, str]:
-    """A copy of our environment for a CLI (Claude Code or agy): no API keys or tokens, no
-    cloud credentials, and none of a host Claude session's variables."""
+    """A copy of our environment for a CLI (Claude Code, agy or Ollama): no API keys or tokens,
+    no cloud credentials, none of a host Claude session's variables, and no OLLAMA_HOST that
+    points off this PC (Local must stay local)."""
     return {k: v for k, v in os.environ.items()
             if k.upper() not in KEY_VARIABLES + STRIPPED_NAMES
             and not k.upper().endswith(KEY_SUFFIXES)
-            and not k.upper().startswith(STRIPPED_PREFIXES)}
+            and not k.upper().startswith(STRIPPED_PREFIXES)
+            and not (k.upper() == "OLLAMA_HOST" and not loopback(v))}
+
+
+def loopback(address: str) -> bool:
+    """OLLAMA_HOST forms: 127.0.0.1, localhost:11434, http://[::1]:11434, 0.0.0.0 (this PC)."""
+    host = address.strip().split("://")[-1].split("/")[0]
+    host = host[1:].split("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0] \
+        if host.count(":") == 1 else host
+    return host.lower() in ("", "127.0.0.1", "localhost", "::1", "0.0.0.0")
 
 
 def valid_session_id(value) -> bool:
@@ -79,12 +89,14 @@ def _kill_on_close_job():
 
 
 _JOB = None  # one job for the app's lifetime: closing its handle (at exit) kills every member
+_JOB_LOCK = threading.Lock()  # (a second job would replace the first, and kill its members)
 
 
 def _contain(proc: subprocess.Popen) -> None:
     global _JOB
-    if _JOB is None:
-        _JOB = _kill_on_close_job()
+    with _JOB_LOCK:
+        if _JOB is None:
+            _JOB = _kill_on_close_job()
     handle = win32api.OpenProcess(win32con.PROCESS_SET_QUOTA | win32con.PROCESS_TERMINATE,
                                   False, proc.pid)
     try:
@@ -107,9 +119,16 @@ def friendly_error(text: str, cli: str | None) -> str:
 
 def auth_status(cli: str) -> dict:
     """`claude auth status` as a dict (loggedIn, authMethod, subscriptionType, ...)."""
-    out = subprocess.run([cli, "auth", "status"], env=cli_env(), capture_output=True, text=True,
-                         timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
-    return json.loads(out.stdout)
+    proc = subprocess.Popen([cli, "auth", "status"], env=cli_env(), stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                            errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        _contain(proc)  # (in the kill-on-close job: quitting mid-check leaves nothing behind)
+        out, _ = proc.communicate(timeout=30)
+    except BaseException:
+        proc.kill()
+        raise
+    return json.loads(out)
 
 
 def account_problem(status: dict, cli: str) -> str:
@@ -185,6 +204,7 @@ class ClaudeSession(QObject):
         self.fallback = ""       # the conversation as text, sent if --resume finds nothing
         self.last: list | None = None  # the last message sent, for that one retry
         self.resume_fallback_pending = False  # resume failed while warming: context goes next
+        self.lost_before_sent = False  # resume failed while a question was being sent
         self.handover = False    # switched to this model mid-conversation: context goes next
         self.context_sent = False  # the last message carried that context (resent if it failed)
         self.seen = 0            # turns of the card's conversation this model has answered
@@ -301,11 +321,12 @@ class ClaudeSession(QObject):
             line = json.dumps({"type": "user", "message": {"role": "user", "content": content}})
             proc.stdin.write((line + "\n").encode())
             proc.stdin.flush()
-            for path in images:  # only once it's really sent: a failed send keeps them
-                discard_attachment(path)
         except (OSError, ValueError) as e:  # an unreadable attachment, or the process died
             log.error("couldn't send to Claude Code: %s", e)
             self._event.emit(gen, "send_failed", "Couldn't send that to Claude Code. Try again.")
+        finally:  # sent or not, nothing reads them again (a retry gets its own copies)
+            for path in images:
+                discard_attachment(path)
 
     @staticmethod
     def _drain(proc: subprocess.Popen, into: deque) -> None:
@@ -357,6 +378,9 @@ class ClaudeSession(QObject):
             self.session_id = payload
         elif kind == "sent":
             self.last = payload
+            if self.lost_before_sent:
+                self.lost_before_sent = False
+                self._resume_lost()
         elif kind == "text":
             self.text.emit(payload)
         elif kind == "done":
@@ -367,17 +391,22 @@ class ClaudeSession(QObject):
             if self.last is not None:
                 self._resume_lost()
                 return
+            if self.busy:  # asked, but not sent yet: resent afresh once it is ("sent")
+                self.lost_before_sent = True
+                return
             # gone before anything was asked (warming after Recent): no error on the history;
             # the next question starts afresh with the conversation as context
             log.info("the resumed session no longer exists; continuing in a new one")
             self.stop()
             self.session_id, self.resumed, self.resume_fallback_pending = None, False, True
+        elif kind in ("error", "exit") and self.lost_before_sent:
+            self.proc = None if kind == "exit" else self.proc  # (its question goes on at "sent")
         elif kind == "error":
             self.busy, self.last = False, None
             log.warning("Claude Code error: %s", payload[:500])
             self.failed.emit(friendly_error(payload, self.cli))
         elif kind == "send_failed":
-            self.busy, self.last = False, None
+            self.busy, self.last, self.lost_before_sent = False, None, False
             self.handover = self.handover or self.context_sent  # the context goes next time
             self.failed.emit(payload)
         elif kind == "exit":
@@ -406,6 +435,7 @@ class ClaudeSession(QObject):
         the next ask() resumes. The last message is forgotten: a cancelled question is never
         sent again by itself."""
         proc, self.proc, self.busy, self.last = self.proc, None, False, None
+        self.lost_before_sent = False
         self.gen += 1
         if proc and proc.poll() is None:
             threading.Thread(target=_end, args=(proc, self.NAME), daemon=True).start()

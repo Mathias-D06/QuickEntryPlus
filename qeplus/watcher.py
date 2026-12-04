@@ -77,7 +77,8 @@ class PopupWatcher(QObject):
                 # the window the user was in when they opened it
                 self.before_popup = self.last_foreground
                 self.shown.emit()
-        elif event == EVENT_SYSTEM_FOREGROUND and hwnd != self.popup and is_app_window(hwnd):
+        elif (event == EVENT_SYSTEM_FOREGROUND and hwnd != self.popup and is_app_window(hwnd)
+              and not is_popup(hwnd)):
             self.last_foreground = hwnd
 
 

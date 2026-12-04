@@ -1,5 +1,9 @@
-"""Self-check for the review fixes (REVIEW.md S1-S7, G1-G10). Keys, typing, Claude and Gemini
-are mocked; the screenshot overlay briefly dims the screen for test 6.
+"""Self-check for the review fixes in REVIEW.md that can be driven here (S1, S2, S6, G1-G6, G8,
+G10's capture parts). Not here: S3, S4, S5, S7 and G7 change what's logged, Win32 signatures or
+UIA set-up, checked by reading the code; G9 is in check_review4.py; G10's window re-checks
+(closed or minimised meanwhile) aren't driven anywhere yet.
+Keys, typing, Claude and Gemini are mocked; the screenshot overlay briefly dims the screen for
+test 6.
 Run: .venv\\Scripts\\python tests\\check_fixes.py
 """
 
@@ -9,6 +13,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from isolate import settings_file  # noqa: E402  (no real AppData, clipboard put back)
 import win32clipboard as cb  # noqa: E402
 from PySide6.QtGui import QColor, QGuiApplication, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -84,7 +89,7 @@ d.start(QImage(), "")
 assert result and not result[0][0] and sent == [], (result, sent)
 
 # app-level checks with input mocked
-a = qapp.App()
+a = qapp.App(settings_file())
 pressed, typed, toasts = [], [], []
 qapp.press = lambda *keys: pressed.append(keys)
 qapp.type_text = lambda text: typed.append(text)
@@ -169,7 +174,10 @@ class BrokenStream:
             raise OSError("device unplugged")
 
     def close(self):
-        pass
+        closed.append(self)
+
+
+closed = []
 
 
 real_stream = sd.RawInputStream
@@ -184,7 +192,7 @@ sd.RawInputStream = lambda **kw: BrokenStream("stop", **kw)
 r.start()
 assert r.recording
 r.stop()  # logs the failure, doesn't raise
-assert not r.recording
+assert not r.recording and closed, "the stream is closed even when stopping it failed"
 sd.RawInputStream = real_stream
 
 # G2: an overlay closed from outside (Alt+F4) cancels the capture instead of hanging

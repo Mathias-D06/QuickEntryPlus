@@ -51,7 +51,8 @@ def friendly_error(text: str, cli: str | None) -> str:
     if cli is None:
         return ("The Antigravity CLI (agy) isn't installed, so Gemini 4 Hydrogen can't answer. "
                 "Install Antigravity, sign in once, or switch back to Claude.")
-    if "log in" in text.lower() or "login" in text.lower() or "authenticat" in text.lower():
+    low = text.lower()
+    if "log in" in low or "login" in low or "authenticat" in low or "not signed in" in low:
         return f'agy isn\'t signed in. Run once in a terminal: & "{cli}" and sign in with Google.'
     if text.strip():
         return text.strip().splitlines()[-1][:300]

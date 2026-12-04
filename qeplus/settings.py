@@ -11,6 +11,7 @@ import copy
 import json
 import logging
 import os
+import re
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 
@@ -40,10 +41,15 @@ DEFAULTS = {
     "animations": True,          # also off when Windows' Animation effects setting is off
     "hydrogen_level": "medium",  # Gemini 4 Hydrogen's reasoning level: low | medium | high | xhigh
     "model_toggle_key": "Alt+G",  # in the bar: switch Claude / Gemini (like the logo); "" = off
+    "local_engine": False,       # answer with a model on this PC through Ollama (free, offline)
+    "ollama_model": "gemma3:4b",  # small, runs on a laptop CPU or GPU, reads screenshots
+    "guest_mode": True,          # Duck.ai in the card when nothing else can answer here
+    "guest_links": "panel",      # Duck.ai's links open in: panel | browser (your default one)
 }
 CHOICES = {"toolbar_position": ("auto", "right", "below"), "voice_engine": ("whisper", "windows"),
            "whisper_model": MODELS, "double_tap_key": ("Ctrl", "Alt"),
-           "hydrogen_level": ("low", "medium", "high", "xhigh")}
+           "hydrogen_level": ("low", "medium", "high", "xhigh"),
+           "guest_links": ("panel", "browser")}
 # "" turns these off (model_toggle_key is only active in the Plus bar, never registered globally)
 OPTIONAL_HOTKEYS = ("open_claude_hotkey", "ask_selection_hotkey", "model_toggle_key")
 log = logging.getLogger(__name__)
@@ -89,6 +95,8 @@ def validate(raw: dict) -> tuple[dict, list[str]]:
                     problems.append(f"hotkey {action}: {e}")
         elif key in ("popup_shortcut", "ask_hotkey") + OPTIONAL_HOTKEYS:
             try:
+                if not isinstance(value, str):
+                    raise TypeError("should be text like \"Alt+S\" or \"\"")
                 if value or key not in OPTIONAL_HOTKEYS:
                     parse(value)
                 out[key] = value
@@ -109,6 +117,12 @@ def validate(raw: dict) -> tuple[dict, list[str]]:
             problems.append(f"{key} should be {allowed}, not {value!r}")
         elif isinstance(value, str) and not value.strip():
             problems.append(f"{key} is empty")
+        elif key == "ollama_model" and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}",
+                                                         value)
+                                        or value.lower().endswith("cloud")):
+            # never an option for `ollama run`, and never one of Ollama's hosted models
+            problems.append(f"ollama_model should be a model on this PC, like gemma3:4b, "
+                            f"not {value!r}")
         else:
             out[key] = value
     problems += duplicates(out)
@@ -188,10 +202,10 @@ class Settings(QObject):
             self.problem.emit("settings.json: " + "; ".join(notices) + ".")
 
     def _reload(self) -> None:
+        old = self.values
+        self.load()  # (recreates a deleted file)
         if self.path not in self.watcher.files() and os.path.exists(self.path):
             self.watcher.addPath(self.path)  # re-watch a file the editor replaced
-        old = self.values
-        self.load()
         if self.values != old:
             log.info("settings reloaded")
             self.changed.emit()

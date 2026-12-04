@@ -138,18 +138,33 @@ from PySide6.QtCore import QCoreApplication  # noqa: E402
 qt = QCoreApplication([])
 session = claude_cli.ClaudeSession()
 session.start()  # the answer card's process
-claude_cli.auth_status("claude.exe")  # the sign-in check
+try:
+    claude_cli.auth_status("claude.exe")  # the sign-in check
+except Stop:
+    pass
 from qeplus import agy_cli  # noqa: E402
 
 real_agy = agy_cli.find_agy
 agy_cli.find_agy = lambda: "agy.exe"
 agy_cli.AgySession().start()  # Gemini's process (agy_cli shares the subprocess module)
 agy_cli.find_agy = real_agy
+from qeplus import engines, ollama_cli  # noqa: E402
+
+real_ollama = ollama_cli.find_ollama
+ollama_cli.find_ollama = lambda: "ollama.exe"
+ollama_cli.OllamaSession().ask("hi")  # Local's `ollama run` (it reports the failed start)
+ollama_cli.find_ollama = real_ollama
+for spawn in (lambda: engines._run(["ollama.exe", "list"]),  # the engine checks
+              lambda: engines.open_terminal(["claude.exe", "auth", "login"])):  # sign-in window
+    try:
+        spawn()
+    except Stop:
+        pass
 claude_cli.find_cli, claude_cli.subprocess.Popen, claude_cli.subprocess.run = (
     real_find, real_popen, real_run)
 for key in fake:
     os.environ.pop(key)
-assert len(envs) == 3, envs
+assert len(envs) == 6, envs
 for env in envs:
     assert not {k.upper() for k in env} & set(fake), sorted(env)
 
