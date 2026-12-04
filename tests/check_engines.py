@@ -342,8 +342,8 @@ else:  # macOS and Linux: Claude Desktop's new chat, pre-filled; you press Enter
     ask("desktop question")
     w.notice_tick.setChecked(True)
     click("Send")
-    assert len(prefilled) == 1 and prefilled[0].endswith("My question now: desktop question"), \
-        prefilled
+    assert len(prefilled) == 1 and " ".join(prefilled[0].split()).endswith(
+        "My question now: desktop question"), prefilled  # (a new chat keeps the line breaks)
     assert "first question" in prefilled[0], "mid-conversation, the conversation goes along"
     assert "press Enter" in w.turns[-1][1] and not handed, (w.turns[-1], handed)
     pump(0.4)
