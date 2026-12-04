@@ -45,20 +45,20 @@ if sys.platform == "win32":
             ("CloseDesktop", [wt.HANDLE], wt.BOOL)):
         _f = getattr(user32, _name)
         _f.argtypes, _f.restype = _args, _res
+    kernel32.OpenProcess.restype = wt.HANDLE
+    kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    kernel32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR,
+                                                    ctypes.POINTER(wt.DWORD)]
+    kernel32.CloseHandle.argtypes = [wt.HANDLE]
+    for _name, _args, _res in (("GlobalAlloc", [wt.UINT, ctypes.c_size_t], wt.HANDLE),
+                               ("GlobalLock", [wt.HANDLE], ctypes.c_void_p),
+                               ("GlobalUnlock", [wt.HANDLE], wt.BOOL),
+                               ("GlobalSize", [wt.HANDLE], ctypes.c_size_t),
+                               ("GlobalFree", [wt.HANDLE], wt.HANDLE)):
+        _f = getattr(kernel32, _name)
+        _f.argtypes, _f.restype = _args, _res
 else:  # (elsewhere the module only has to import: PORTING.md)
     user32 = kernel32 = None
-kernel32.OpenProcess.restype = wt.HANDLE
-kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
-kernel32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR,
-                                                ctypes.POINTER(wt.DWORD)]
-kernel32.CloseHandle.argtypes = [wt.HANDLE]
-for _name, _args, _res in (("GlobalAlloc", [wt.UINT, ctypes.c_size_t], wt.HANDLE),
-                           ("GlobalLock", [wt.HANDLE], ctypes.c_void_p),
-                           ("GlobalUnlock", [wt.HANDLE], wt.BOOL),
-                           ("GlobalSize", [wt.HANDLE], ctypes.c_size_t),
-                           ("GlobalFree", [wt.HANDLE], wt.HANDLE)):
-    _f = getattr(kernel32, _name)
-    _f.argtypes, _f.restype = _args, _res
 
 GWL_STYLE, GWL_EXSTYLE = -16, -20
 WS_CAPTION, WS_EX_TOPMOST, WS_EX_NOACTIVATE = 0xC00000, 0x8, 0x08000000
