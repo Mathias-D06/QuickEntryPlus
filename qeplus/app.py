@@ -1143,7 +1143,7 @@ class App:
         save_state({"setup_seen": True})
         self.notice_kind, self.setup_first = "setup", first
         lines = []
-        for engine in ("claude", "gemini", "local", "duck", "desktop"):
+        for engine in ("claude", "gemini", "duck", "local", "desktop"):  # (the fallback order)
             ok, why = self.engines.status.get(engine, (None, "checking…"))
             mark = "✓" if ok else "…" if ok is None else "✗"
             lines.append(f"{mark} {ENGINE_NAMES[engine]}" + ("" if ok else f": {why}"))

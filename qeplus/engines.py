@@ -25,6 +25,8 @@ ANSWERING = ("claude", "gemini", "local")   # the logo's cycle, in this order
 # the question leaves the card's own answers: Duck.ai's panel (Guest mode, by paste), then
 # Claude Desktop, then the browser
 HANDOFFS = ("duck", "desktop", "browser")
+# when your choice can't answer: Claude, Gemini, Duck.ai, Local, Claude Desktop, the browser
+FALLBACK = ("claude", "gemini", "duck", "local", "desktop", "browser")
 NAMES = {"claude": "Claude", "gemini": "Gemini", "local": "Local", "duck": "Duck.ai",
          "desktop": "Claude Desktop", "browser": "the browser"}
 LOCAL_MODEL = "gemma3:4b"  # ~3 GB, runs on a laptop CPU or GPU, reads screenshots
@@ -117,9 +119,9 @@ def desktop_installed() -> bool:
 
 
 def choose(selected: str, status: dict[str, tuple[bool, str]]) -> str:
-    """The engine to use: the one you chose if it works, else the next that does, in the order
-    Claude, Gemini, Local, Claude Desktop, then the browser (always there)."""
-    order = [selected] + [e for e in ANSWERING + HANDOFFS if e != selected]
+    """The engine to use: the one you chose if it works, else the next that does, in FALLBACK's
+    order: Claude, Gemini, Duck.ai, Local, Claude Desktop, then the browser (always there)."""
+    order = [selected] + [e for e in FALLBACK if e != selected]
     return next((e for e in order if status.get(e, (UNCHECKED[e], ""))[0]), "browser")
 
 
