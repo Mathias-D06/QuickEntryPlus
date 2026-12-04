@@ -1,6 +1,6 @@
 # Quick Entry Plus
 
-**Version 1.5.0** · Windows 11 · `QuickEntryPlus-1.5.0-win64.zip` (exe + this README)
+**Version 1.6.0** · Windows 11 · `QuickEntryPlus-1.6.0-win64.zip` (exe + this README)
 
 A small Windows 11 companion for Claude Desktop's quick entry pop-up (Ctrl+Alt+Space). It docks a
 slim toolbar beside the pop-up with three Mac-style extras:
@@ -16,7 +16,7 @@ to it. The toolbar never takes focus, so the pop-up stays open while you use it.
 
 ## Install
 
-1. Unzip `QuickEntryPlus-1.5.0-win64.zip` and put `QuickEntryPlus.exe` somewhere permanent,
+1. Unzip `QuickEntryPlus-1.6.0-win64.zip` and put `QuickEntryPlus.exe` somewhere permanent,
    for example `%LOCALAPPDATA%\Programs\QuickEntryPlus\`. The start-with-Windows shortcut
    points at wherever the exe is when you turn that option on. `SHA256SUMS.txt` beside the
    build lists the files' checksums (`Get-FileHash QuickEntryPlus.exe` in PowerShell).
@@ -396,8 +396,9 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1   # dist\QuickEntry
 `build.ps1` regenerates the icon, builds a single windowed exe with PyInstaller from
 `packaging\QuickEntryPlus.spec` (version info from `packaging\version_info.txt`; the spec also
 leaves out what QtWebEngine drags in but this app never uses), then runs the exe's `--selftest`
-and fails if any check fails, including Guest mode's browser engine rendering a page. The self-test also confirms that Claude's pop-up window is still recognised when Claude is
-running, so a Claude update that changes the pop-up shows up at build time.
+and fails if any check fails, including Guest mode's browser engine rendering a page. The self-test also confirms that Claude's pop-up window is still recognised, so a Claude
+update that changes the pop-up shows up at build time. Claude creates that window the first time
+the pop-up opens, so with Claude just started the check is skipped: open the pop-up once first.
 
 Self-checks (each runs on its own; input is mocked wherever something would be typed or sent):
 
