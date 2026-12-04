@@ -1,5 +1,5 @@
-"""Guest mode: Duck.ai (DuckDuckGo's private AI chat) in the answer card, for when nothing else
-can answer on this PC (no signed-in Claude or Gemini CLI, no Local).
+"""Guest mode: Duck.ai (DuckDuckGo's private AI chat) in the answer card, for when neither
+Claude nor Gemini can answer on this PC (no signed-in CLI); it comes before Local.
 
 The panel is a plain browser view of duck.ai and nothing more: this app never types, clicks,
 sends, runs scripts in or reads the page. Questions reach it by paste: the app puts them on the

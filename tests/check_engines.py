@@ -47,7 +47,7 @@ def shot(name):
     return path
 
 
-# 1. the fallback order: your choice, then Claude, Gemini, Local, Claude Desktop, browser
+# 1. the fallback order: your choice, then Claude, Gemini, Duck.ai, Local, Claude Desktop, browser
 ok, no = (True, ""), (False, "x")
 choose = engines.choose
 assert choose("claude", {}) == "claude"  # unchecked CLIs are tried; a failure falls back
@@ -55,7 +55,9 @@ assert choose("claude", {"claude": no}) == "gemini"
 assert choose("gemini", {"gemini": no}) == "claude", "after your choice: Claude first"
 assert choose("claude", {"claude": no, "gemini": no}) == "duck", "Local is off unless checked"
 assert choose("claude", {"claude": no, "gemini": no, "duck": no}) == "desktop"
-assert choose("claude", {"claude": no, "gemini": no, "local": ok}) == "local"
+assert choose("claude", {"claude": no, "gemini": no, "local": ok}) == "duck", "Duck.ai, then Local"
+assert choose("claude", {"claude": no, "gemini": no, "duck": no, "local": ok}) == "local"
+assert choose("local", {"local": ok}) == "local", "your choice still comes first"
 assert choose("local", {"local": no, "claude": no, "gemini": no, "duck": no,
                         "desktop": no}) == "browser"
 assert engines.has_model(["gemma3:4b"], "gemma3:4b") and engines.has_model(["x:latest"], "x")

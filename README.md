@@ -177,7 +177,7 @@ claude.ai sign-in only), Gemini (`agy models`), Local (Ollama, if you turned it 
 Desktop. No API keys are involved anywhere.
 
 If the model you chose can't answer here, the next one that can does: your choice first, then
-**Claude → Gemini → Local → Duck.ai (Guest mode) → Claude Desktop → your browser**. A small
+**Claude → Gemini → Duck.ai (Guest mode) → Local → Claude Desktop → your browser**. A small
 badge on the bar says so
 ("Using Local"); hover it for the reason, click it for **Engine setup**. Your choice (the logo)
 stays as it is, and is used again as soon as it works. If an engine turns out not to be signed in
@@ -214,7 +214,7 @@ carries the conversation so far. It always runs on this PC: an `OLLAMA_HOST` poi
 is ignored, and Ollama's hosted (`-cloud`) models aren't accepted as `ollama_model`. If Ollama is
 installed but not running, Engine setup says so (start the Ollama app).
 
-**Guest mode (Duck.ai)**: when Claude, Gemini and Local can't answer, the card shows
+**Guest mode (Duck.ai)**: when Claude and Gemini can't answer, the card shows
 [Duck.ai](https://duck.ai), DuckDuckGo's free, private AI chat, right inside it. The bar's
 badge and the logo say "Guest · Duck.ai". It works by paste: when you ask in the bar, your
 question (with any selected or clipboard text, and the first screenshot; others are saved to
@@ -237,7 +237,8 @@ the conversation so far goes along on the first paste.
   close it, then frees its memory. **New** opens a new Duck.ai chat.
 - If duck.ai doesn't load (offline or blocked), the panel says so with **Retry**, and a question
   waiting for it goes on to Claude Desktop or your browser in the card. Esc, New or Pause drop a
-  question still waiting for it. When Claude, Gemini or Local works again, the panel makes way.
+  question still waiting for it. When Claude or Gemini works again, the panel makes way. Local
+  comes after Duck.ai: to use Local instead, pick it with the logo, or turn Guest mode off.
 - `"guest_mode": false` turns it off (and its browser engine never starts).
 
 Screenshots, window captures and dictation work whatever engine is (or isn't) available.
