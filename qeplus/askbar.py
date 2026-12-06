@@ -18,11 +18,11 @@ import re
 import secrets
 from ctypes import wintypes as wt
 
-from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QPoint, QPointF, QRect, QRectF,
-                            QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal)
-from PySide6.QtGui import (QColor, QCursor, QDesktopServices, QFont, QGuiApplication,
-                           QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
-                           QRegion, QScreen, QShortcut, QTextDocument)
+from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent, QPoint, QPointF, QRect,
+                            QRectF, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal)
+from PySide6.QtGui import (QColor, QCursor, QDesktopServices, QFont, QFontMetrics,
+                           QGuiApplication, QKeySequence, QLinearGradient, QPainter,
+                           QPainterPath, QPen, QPixmap, QRegion, QScreen, QShortcut, QTextDocument)
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QGraphicsOpacityEffect,
                                QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextBrowser,
                                QToolButton, QVBoxLayout, QWidget)
@@ -412,6 +412,111 @@ class ChipReveal:
             self.chip.hide()
 
 
+def small_button(text: str) -> QPushButton:
+    btn = QPushButton(text)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.setStyleSheet(f"QPushButton {{ color: {TEXT}; background: rgba(255,255,255,14);"
+                      f" border: 1px solid rgba(255,255,255,22); border-radius: 8px;"
+                      f" padding: 2px 10px; font-size: 12px; }}"
+                      f"QPushButton:hover {{ background: rgba(255,255,255,28); }}")
+    return btn
+
+
+class JobsList(QWidget):
+    """Background jobs, at the top of the card: each one's question, status and time, what
+    it's doing (or how it ended), and Cancel / Retry / Open."""
+
+    action = Signal(str, str)  # ("cancel" | "retry" | "open", job id)
+    closed = Signal()          # its ✕
+
+    def __init__(self):
+        super().__init__()
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 0, 8, 4)
+        col.setSpacing(8)
+        head = QHBoxLayout()
+        title = QLabel("Background jobs")
+        title.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
+        head.addWidget(title)
+        head.addStretch(1)
+        close = QToolButton(text="✕")
+        close.setToolTip("Hide")
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.setStyleSheet(f"QToolButton {{ color: {MUTED}; background: transparent; border: none;"
+                            f" padding: 2px 4px; }} QToolButton:hover {{ color: {TEXT}; }}")
+        close.clicked.connect(self.closed.emit)
+        head.addWidget(close)
+        col.addLayout(head)
+        self.rows = QVBoxLayout()
+        self.rows.setSpacing(10)
+        col.addLayout(self.rows)
+        self.key: list | None = None
+        self.labels: list[tuple[QLabel, QLabel, QLabel]] = []
+        self.hide()
+
+    def set_jobs(self, rows: list[tuple[str, str, str, str, list[str]]]) -> bool:
+        """rows: (id, question, status and time, preview, buttons), newest first. The rows are
+        rebuilt only when a job or its buttons change, so a click never lands on a new widget;
+        True if they were (the card's height may have changed)."""
+        key = [(r[0], tuple(r[4])) for r in rows]
+        rebuilt = key != self.key
+        if rebuilt:
+            self.key = key
+            self._rebuild(rows)
+        for (title, status, preview), (_, question, state, line, _) in zip(self.labels, rows):
+            _elide(title, question, 300)
+            status.setText(state)
+            _elide(preview, line, WIDTH - 60)
+        return rebuilt
+
+    def _rebuild(self, rows) -> None:
+        while self.rows.count():
+            item = self.rows.takeAt(0)
+            if item.widget():
+                item.widget().hide()
+                item.widget().deleteLater()
+        self.labels = []
+        if not rows:
+            empty = QLabel("Nothing yet. Press Ctrl+Enter in the bar to run a question in the "
+                           "background.")
+            empty.setWordWrap(True)
+            empty.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
+            self.rows.addWidget(empty)
+        for job_id, _, _, _, buttons in rows:
+            row = QWidget()
+            lines = QVBoxLayout(row)
+            lines.setContentsMargins(0, 0, 0, 0)
+            lines.setSpacing(2)
+            top = QHBoxLayout()
+            top.setSpacing(8)
+            title, status, preview = QLabel(), QLabel(), QLabel()
+            for label in (title, status, preview):
+                label.setTextFormat(Qt.TextFormat.PlainText)  # questions and answers are text
+            title.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
+            status.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
+            preview.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
+            top.addWidget(title)
+            top.addStretch(1)
+            top.addWidget(status)
+            for name in buttons:
+                btn = small_button(name)
+                btn.clicked.connect(lambda _=False, a=name.lower(), i=job_id:
+                                    self.action.emit(a, i))
+                top.addWidget(btn)
+            lines.addLayout(top)
+            lines.addWidget(preview)
+            self.rows.addWidget(row)
+            self.labels.append((title, status, preview))
+
+
+def _elide(label: QLabel, text: str, width: int) -> None:
+    line = " ".join(text.split())
+    label.setText(QFontMetrics(label.font()).elidedText(line, Qt.TextElideMode.ElideRight, width))
+    # rich text with the content escaped: an answer's text is never interpreted as HTML
+    label.setToolTip(f'<p style="white-space:pre-wrap">{html.escape(text[:500])}</p>'
+                     if label.text() != line else "")
+
+
 class Ghost(QWidget):
     """A still of the bar and card, scaled 96% → 100%, faded and slid up 6 px while they open
     (the reverse while they close). A real window can't scale its contents, and laying them out
@@ -464,6 +569,8 @@ class Ghost(QWidget):
 
 class AskWindow(QWidget):
     submitted = Signal(str)       # Enter with text (or with attachments only)
+    background = Signal(str)      # Ctrl+Enter: the same, as a background job
+    jobs_requested = Signal()     # the "2 running" chip: show the Jobs list
     attach = Signal(str)          # "screenshot" | "window" | "voice"
     new_requested = Signal()
     recent_requested = Signal()   # the Recent button: the app shows the list
@@ -526,6 +633,7 @@ class AskWindow(QWidget):
         palette.setColor(palette.ColorRole.PlaceholderText, QColor(MUTED))
         self.input.setPalette(palette)
         self.input.returnPressed.connect(self._submit)
+        self.input.installEventFilter(self)  # Ctrl+Enter
         row.addWidget(self.input, 1)
         self.chip = QToolButton()
         self.chip.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -560,8 +668,16 @@ class AskWindow(QWidget):
         for w in (self.clip_chip, self.clip_x):
             w.hide()
             row.addWidget(w)
+        # background jobs still running (or queued): click for the Jobs list
+        self.jobs_chip = QToolButton()
+        self.jobs_chip.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.jobs_chip.setToolTip("Background jobs")
+        self.jobs_chip.setStyleSheet(self.chip.styleSheet())
+        self.jobs_chip.clicked.connect(self.jobs_requested.emit)
+        self.jobs_chip.hide()
+        row.addWidget(self.jobs_chip)
         self.reveals = {w: ChipReveal(w) for w in (self.chip, self.context_chip, self.clip_chip,
-                                                   self.clip_x)}
+                                                   self.clip_x, self.jobs_chip)}
         # which engine answers while yours can't ("Using Local"); the reason on hover
         self.badge = QToolButton()
         self.badge.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -598,6 +714,9 @@ class AskWindow(QWidget):
         self.notice_col.setSpacing(8)
         self.notice.hide()
         col.addWidget(self.notice)
+        self.jobs_list = JobsList()
+        self.jobs_list.closed.connect(self.hide_jobs)
+        col.addWidget(self.jobs_list)
         self.guest: QWidget | None = None  # Duck.ai's panel (Guest mode), added by the app
         self.view = SafeTextBrowser()
         self.view.setOpenLinks(False)
@@ -719,7 +838,7 @@ class AskWindow(QWidget):
         if self.notice.isHidden():
             return
         self.notice.hide()
-        if not self.turns and not self.guest_shown():
+        if not self.turns and not self.guest_shown() and not self.jobs_shown():
             self._hide_card()
         else:
             self._fit()
@@ -730,7 +849,8 @@ class AskWindow(QWidget):
         """The app's Duck.ai panel: it takes the answer area's place while it's shown."""
         self.guest = panel
         panel.hide()
-        self.card.layout().insertWidget(1, panel)  # below the notice, above the answers
+        layout = self.card.layout()  # below the notice and the Jobs list, above the answers
+        layout.insertWidget(layout.indexOf(self.jobs_list) + 1, panel)
 
     def guest_shown(self) -> bool:
         return self.guest is not None and not self.guest.isHidden()
@@ -744,7 +864,38 @@ class AskWindow(QWidget):
         if not self.guest_shown():
             return
         self.guest.hide()
-        if not self.turns and self.notice.isHidden():
+        if not self.turns and self.notice.isHidden() and not self.jobs_shown():
+            self._hide_card()
+        else:
+            self._fit()
+
+    # --- background jobs: the chip and the list ------------------------------------------------
+
+    def set_jobs_chip(self, text: str) -> None:
+        """'2 running' ('' hides it)."""
+        if text:
+            self.jobs_chip.setText(text)
+            self.reveals[self.jobs_chip].show()
+        else:
+            self.reveals[self.jobs_chip].hide()
+
+    def set_jobs(self, rows: list) -> None:
+        if self.jobs_list.set_jobs(rows):
+            self._fit()
+
+    def jobs_shown(self) -> bool:
+        return not self.jobs_list.isHidden()
+
+    def show_jobs(self) -> None:
+        self.jobs_list.show()
+        self._show_card()
+        self._fit()
+
+    def hide_jobs(self) -> None:
+        if not self.jobs_shown():
+            return
+        self.jobs_list.hide()
+        if not self.turns and self.notice.isHidden() and not self.guest_shown():
             self._hide_card()
         else:
             self._fit()
@@ -1052,19 +1203,28 @@ class AskWindow(QWidget):
                 and not self.turns and not self.attachments and not self.context
                 and self.notice.isHidden()  # Engine setup stays while you sign in elsewhere
                 and not self.guest_shown()  # you go elsewhere to copy things for Duck.ai
+                and not self.jobs_shown()   # (like a notice)
                 and self.isVisible()):
             QTimer.singleShot(0, lambda: None if self.isActiveWindow() else self.closed.emit())
         super().changeEvent(e)
 
     # --- input ---------------------------------------------------------------------------
 
-    def _submit(self) -> None:
+    def eventFilter(self, obj, e):
+        if (obj is self.input and e.type() == QEvent.Type.KeyPress
+                and e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                and e.modifiers() & Qt.KeyboardModifier.ControlModifier):
+            self._submit(background=True)
+            return True
+        return super().eventFilter(obj, e)
+
+    def _submit(self, background: bool = False) -> None:
         text = self.input.text().strip()
         if self.busy or not (text or self.attachments or self.context):
             return
         self.input.clear()
         default = "Explain this." if self.context else "What's in this image?"
-        self.submitted.emit(text or default)
+        (self.background if background else self.submitted).emit(text or default)
 
     def insert_text(self, text: str) -> None:
         current = self.input.text()
@@ -1157,7 +1317,7 @@ class AskWindow(QWidget):
     def clear_conversation(self) -> None:
         self.turns, self.busy = [], False
         self.thinking.stop()
-        if self.guest_shown():
+        if self.guest_shown() or self.jobs_shown():
             self._render()
         else:
             self._hide_card()
@@ -1235,8 +1395,9 @@ class AskWindow(QWidget):
             col = self.card.layout()
             m = col.contentsMargins()
             chrome = m.top() + m.bottom() + col.spacing() + self.foot.sizeHint().height()
-            if not self.notice.isHidden():
-                chrome += self.notice.sizeHint().height() + col.spacing()
+            for top in (self.notice, self.jobs_list):
+                if not top.isHidden():
+                    chrome += top.sizeHint().height() + col.spacing()
             if guest:  # the full height: Duck.ai scrolls inside itself
                 self.guest.setFixedHeight(max(240, cap - chrome))
                 self._place()

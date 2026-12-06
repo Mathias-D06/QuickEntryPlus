@@ -45,7 +45,12 @@ DEFAULTS = {
     "ollama_model": "gemma3:4b",  # small, runs on a laptop CPU or GPU, reads screenshots
     "guest_mode": True,          # Duck.ai in the card when nothing else can answer here
     "guest_links": "panel",      # Duck.ai's links open in: panel | browser (your default one)
+    "max_jobs": 3,               # background jobs (Ctrl+Enter) running at once; the rest queue
+    "job_timeout_minutes": 15,   # a background job is stopped after this long
+    "job_max_turns": 10,         # ... and Claude after this many turns (agy has no such limit)
+    "job_web": True,             # background jobs may search and read the web (their only tools)
 }
+RANGES = {"max_jobs": (1, 5), "job_timeout_minutes": (1, 120), "job_max_turns": (1, 50)}
 CHOICES = {"toolbar_position": ("auto", "right", "below"), "voice_engine": ("whisper", "windows"),
            "whisper_model": MODELS, "double_tap_key": ("Ctrl", "Alt"),
            "hydrogen_level": ("low", "medium", "high", "xhigh"),
@@ -115,6 +120,8 @@ def validate(raw: dict) -> tuple[dict, list[str]]:
         elif type(value) is not type(default) or (key in CHOICES and value not in CHOICES[key]):
             allowed = " | ".join(CHOICES[key]) if key in CHOICES else type(default).__name__
             problems.append(f"{key} should be {allowed}, not {value!r}")
+        elif key in RANGES and not RANGES[key][0] <= value <= RANGES[key][1]:
+            problems.append(f"{key} should be {RANGES[key][0]} to {RANGES[key][1]}, not {value}")
         elif isinstance(value, str) and not value.strip():
             problems.append(f"{key} is empty")
         elif key == "ollama_model" and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}",

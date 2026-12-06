@@ -16,10 +16,12 @@ from logging.handlers import RotatingFileHandler
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QImage
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
 from . import __version__, askbar, sessions, uia, voice
 from . import guest as guest_module
+from . import jobs as jobs_module
+from .jobs import JobManager
 from . import toolbar as toolbar_module
 from .askbar import AskWindow, Glyph
 from .capture import frame_rect, screen_image, window_image
@@ -84,6 +86,11 @@ class App:
         self.guest_waiting: tuple | None = None
         self.mic_waiting = None  # Duck.ai's microphone request, while the notice asks you
         self.engines.status["duck"] = self.duck_status()
+        # background jobs (Ctrl+Enter): they run while the card is closed, then notify
+        self.jobs = JobManager(self.settings, self.job_blocked)
+        self.jobs_timer = QTimer(interval=1000)  # the Jobs list's times and previews
+        self.jobs_timer.timeout.connect(self.refresh_jobs)
+        self.tray = None  # main() sets it: job notifications, and the count on its icon
         self.terminals: list[tuple[str, subprocess.Popen]] = []  # sign-in windows still open
         self.terminal_timer = QTimer(interval=1000)
         self.terminal_timer.timeout.connect(self.poll_terminals)
@@ -117,6 +124,11 @@ class App:
         self.ask_key.triggered.connect(self.on_global_hotkey)
         self.ask_key.conflict.connect(self.on_hotkey_conflict)
         self.ask.submitted.connect(self.ask_submit)
+        self.ask.background.connect(self.ask_background)
+        self.ask.jobs_requested.connect(self.toggle_jobs)
+        self.ask.jobs_list.action.connect(self.on_job_action)
+        self.jobs.changed.connect(self.on_jobs_changed)
+        self.jobs.finished.connect(self.on_job_finished)
         self.ask.attach.connect(self.ask_attach)
         self.ask.new_requested.connect(self.ask_new)
         self.ask.open_in_claude.connect(self.ask_open_in_claude)
@@ -177,6 +189,7 @@ class App:
             g.stop()
             if self.model == "gemini" and self.ask.isVisible():
                 g.start()
+        self.jobs.pump()  # a higher max_jobs starts queued jobs now
         self.warned_conflicts.clear()  # before re-registering: a real conflict is reported
         self.hotkeys.set_bindings(self.settings["hotkeys"])
         self.ask_key.set_bindings(self.global_bindings())
@@ -583,6 +596,8 @@ class App:
             self.engines.set_status("duck", True)  # it didn't load last time: try again now
         if self.ask.guest_shown():
             self.guest.ensure_view()  # (unloaded while closed: load it again)
+        if self.ask.jobs_shown():
+            self.refresh_jobs()  # (its clock stopped while the card was closed)
         self.update_badge()
         if self.engine() in ANSWERING:
             self.backend.start()  # warm: the first answer starts ~1-2 s after Enter
@@ -804,6 +819,185 @@ class App:
                 sessions.save(session.session_id, self.ask.turns, backend=engine)
             except OSError as e:
                 log.warning("couldn't save the session: %s", e)
+
+    # --- background jobs: Ctrl+Enter, the chip, the Jobs list, notifications ------------------
+
+    def job_blocked(self, engine: str) -> str:
+        """Why that engine can't run a job here now ('' if it can): asked when you press
+        Ctrl+Enter, and again before each job starts (a retry, a job leaving the queue)."""
+        if engine == "claude" and self.claude.problem:  # e.g. a sign-in that bills as API use
+            return self.claude.problem
+        return "" if self.engines.available(engine) else f"{self.why_not(engine)}."
+
+    def job_engine(self) -> str | None:
+        """Claude or Gemini runs a job: the one answering in the card if it's one of them,
+        else your pick, else whichever works here. None: neither does (Guest mode)."""
+        for engine in (self.engine(), self.model) + jobs_module.ENGINES:
+            if engine in jobs_module.ENGINES and not self.job_blocked(engine):
+                return engine
+        return None
+
+    def ask_background(self, text: str) -> None:
+        """Ctrl+Enter: the question (with its screenshots and selected text, and the
+        conversation so far) becomes a background job, and the card closes."""
+        engine = self.job_engine()
+        if engine is None:
+            self.ask.input.setText(text)  # nothing lost
+            self.toast.show_message(
+                "Guest mode can't run background jobs: sign in to Claude or Gemini for those."
+                if self.engine() == "duck" else
+                "Background jobs need Claude or Gemini signed in here.")
+            return
+        if jobs_module.find_cli(engine) is None:  # before anything leaves the bar
+            self.toast.show_message(f"{ENGINE_NAMES[engine]}'s CLI isn't installed on this PC.")
+            return
+        images = list(self.ask.attachments)
+        context, label = self.ask.context, self.ask.context_label
+        self.ask.clear_attachments(delete=False)  # the job keeps them
+        self.ask.clear_context()
+        self.ask.hide_clipboard_offer()
+        message = f"{text}\n\n{label}:\n\"\"\"\n{context}\n\"\"\"" if context else text
+        earlier = self.ask.transcript()
+        if earlier:  # asked mid-conversation: it knows what "this" is
+            # shortcut: the last 4,000 characters only, like a hand-off
+            message = (f"Our conversation so far, for context:\n\n{earlier[-4000:]}\n\n"
+                       f"My question now:\n{message}")
+        job = self.jobs.submit(engine, message, images, text)
+        self.close_ask()
+        if job["status"] != "failed":  # (if it couldn't start, its notification says so)
+            queued = " (queued: others are running)" if job["status"] == "queued" else ""
+            self.toast.show_message(f"Running in the background on {ENGINE_NAMES[engine]}"
+                                    f"{queued}. You'll get a notification.")
+
+    def on_jobs_changed(self) -> None:
+        running, queued = self.jobs.count("running"), self.jobs.count("queued")
+        chip = " · ".join(filter(None, (f"{running} running" if running else "",
+                                        f"{queued} queued" if queued else "")))
+        self.ask.set_jobs_chip(chip)
+        if self.tray is not None:
+            self.tray.set_jobs(running + queued)
+        self.refresh_jobs()
+
+    def toggle_jobs(self) -> None:
+        if self.ask.jobs_shown():
+            self.ask.hide_jobs()
+        else:
+            self.show_jobs()
+
+    def show_jobs(self) -> None:
+        """The Jobs list in the card (from the chip, the tray or a notification)."""
+        if not self.ask.isVisible():
+            self.open_ask()
+        self.ask.jobs_list.show()  # (so refresh_jobs fills it before it's sized)
+        self.refresh_jobs()
+        self.ask.show_jobs()
+
+    def refresh_jobs(self) -> None:
+        """Each job's status and time, and a line of what it's doing or how it ended."""
+        if not (self.ask.isVisible() and self.ask.jobs_shown()):
+            self.jobs_timer.stop()
+            return
+        self.jobs_timer.start()  # (no-op while running)
+        rows, now = [], time.time()
+        for job in self.jobs.jobs[:5]:  # (fits a small screen; older ones are in Recent)
+            status = job["status"]
+            took = clock((job["ended"] or now) - job["started"]) if job["started"] else ""
+            state = {"queued": "Queued", "running": f"Running · {took}", "done": f"Done · {took}",
+                     "failed": f"Failed · {took}" if took else "Failed",
+                     "cancelled": "Cancelled", "interrupted": "Interrupted"}[status]
+            result = jobs_module.read(job) if status != "queued" else {"text": "", "activity": ""}
+            lines = [s for s in result["text"].splitlines() if s.strip()]
+            if status == "running":
+                line = result["activity"] if result["activity"] != "Writing…" or not lines \
+                    else lines[-1]
+                line = line or "Starting…"
+            elif status == "done":
+                line = lines[0] if lines else "(no answer text)"
+            else:
+                line = job["error"] or ("Waiting for a free slot (max_jobs)."
+                                        if status == "queued" else "")
+            if status in jobs_module.ACTIVE:
+                buttons = ["Cancel"]
+            else:
+                buttons = (["Open"] if job["session"] or lines else []) + ["Retry"]
+            name = ENGINE_NAMES[job["engine"]]
+            rows.append((job["id"], f"{name}: {job['title']}", state, line, buttons))
+        self.ask.set_jobs(rows)
+
+    def on_job_action(self, action: str, job_id: str) -> None:
+        if action == "cancel":
+            self.jobs.cancel(job_id)
+        elif action == "retry":
+            self.jobs.retry(job_id)
+        elif action == "open":
+            self.open_job(job_id)
+
+    def open_job(self, job_id: str) -> None:
+        """A finished job in the card (its notification, or Open): the answer, continued in the
+        same session by its model. Anything else ("" or still running): the Jobs list."""
+        job = self.jobs.get(job_id) if job_id else None
+        if job is None or job["status"] in jobs_module.ACTIVE:
+            self.show_jobs()
+            return
+        if not self.ask.isVisible():
+            self.open_ask()
+        if self.ask.busy:
+            self.toast.show_message("Wait for the answer (or press Esc) first.")
+            return
+        result = jobs_module.read(job)
+        turn = [job["title"], result["text"], "" if job["status"] == "done" else job["error"]]
+        self.ask.hide_jobs()
+        if job["session"]:
+            self.resume_session({"id": job["session"], "backend": job["engine"], "turns": [turn]})
+            return
+        # it never got as far as a session: its text, in a new conversation with its model
+        if self.ask.guest_shown():
+            self.close_guest()
+        if self.model != job["engine"]:
+            self.set_model(job["engine"], animate=False)
+        self.ask_new()
+        self.ask.load_conversation([turn])
+
+    def on_job_finished(self, job: dict) -> None:
+        """Done or failed by itself: a notification (click: the answer in the card); a
+        finished one is in Recent too, ready to continue."""
+        name = ENGINE_NAMES[job["engine"]]
+        words = " ".join(job["title"].split()[:12])
+        if job["status"] == "done":
+            title = f"{name} finished"
+            if self.settings["recent_sessions"] and job["session"]:
+                try:
+                    sessions.save(job["session"],
+                                  [[job["title"], jobs_module.read(job)["text"], ""]],
+                                  backend=job["engine"])
+                except OSError as e:
+                    log.warning("couldn't save the job to Recent: %s", e)
+        else:
+            title = f"{name} couldn't finish"
+        if self.tray is not None:
+            self.tray.notify(title, words, job["id"])
+        else:
+            self.toast.show_message(f"{title}: {words}")
+
+    def report_interrupted(self) -> None:
+        """At start-up: jobs that were running when the app went away without a Quit."""
+        n = len(self.jobs.interrupted)
+        if n and self.tray is not None:
+            self.tray.notify("Background jobs interrupted",
+                             f"{n} job{'s' if n > 1 else ''} stopped when Quick Entry Plus "
+                             "closed. Click to retry, or open what they wrote.", "")
+
+    def confirm_quit(self) -> bool:
+        """Quit with jobs still running: ask first (they're stopped and marked Interrupted)."""
+        n = self.jobs.active()
+        if not n:
+            return True
+        return QMessageBox.question(
+            None, "Quick Entry Plus",
+            f"{n} background job{'s are' if n > 1 else ' is'} still running. Quit anyway?\n\n"
+            "They'll be stopped and marked Interrupted; you can retry them next time.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
 
     # --- hand-offs: the question goes to Claude Desktop or the browser ----------------------
 
@@ -1590,6 +1784,12 @@ def is_own_window(hwnd) -> bool:
 STATE = os.path.join(settings_module.DIR, "state.json")  # app-owned: settings.json never is
 
 
+def clock(seconds: float) -> str:
+    """0:42, 12:05, 1:02:05."""
+    s = max(0, int(seconds))
+    return f"{s // 3600}:{s % 3600 // 60:02}:{s % 60:02}" if s >= 3600 else f"{s // 60}:{s % 60:02}"
+
+
 def load_state(path: str | None = None) -> dict:
     """What the app remembers by itself (the answer card's last model); {} if unreadable."""
     try:
@@ -1880,7 +2080,17 @@ def main() -> int:
     sys.unraisablehook = lambda u: on_error(type(u.exc_value), u.exc_value,
                                             u.exc_traceback)
 
+    quitting = False
+
     def quit_app():
+        nonlocal quitting
+        if quitting:  # (Quit again while it asks)
+            return
+        quitting = True
+        if not app.confirm_quit():
+            quitting = False
+            return
+        app.jobs.shutdown()  # stopped now, and marked Interrupted
         app.keyhook.stop()
         app.session_watch.stop()
         app.cancel_handoff()
@@ -1901,11 +2111,16 @@ def main() -> int:
     tray.reset_position.connect(app.ask.reset_position)
     tray.engine_setup.connect(app.show_engine_setup)
     tray.clear_guest.connect(app.confirm_clear_guest)
+    tray.show_jobs.connect(app.show_jobs)
+    tray.open_job.connect(app.open_job)
+    app.tray = tray
     app.claude.account.connect(tray.set_warning)
     tray.quit_requested.connect(quit_app)
+    qt.aboutToQuit.connect(app.jobs.shutdown)  # signing out or shutting down Windows too
     app.settings.start()
     app.apply_settings()
     tray.show()
+    app.report_interrupted()
     app.claude.check_account()  # a sign-in that isn't your Claude account warns in the tray
     app.engines.check()  # which engines work here, in the background
     app.set_model(load_state().get("model", "claude"), animate=False, restoring=True)

@@ -243,6 +243,42 @@ the conversation so far goes along on the first paste.
 
 Screenshots, window captures and dictation work whatever engine is (or isn't) available.
 
+### Background jobs
+
+Press **Ctrl+Enter** instead of Enter: the question runs in the background and the card
+closes, so you can carry on working. Plain Enter is unchanged. Screenshots, window captures and
+selected text go with it, and so does the conversation so far (its last 4,000 characters). It
+runs on Claude or Gemini 4 Hydrogen, whichever the card is using (with Local picked, whichever
+of the two works here).
+
+- **While it runs:** a **1 running** chip on the bar and a number on the tray icon. Click the chip
+  (or Tray → **Background jobs…**) for the list: each job's question, status and time, what it's
+  doing (searching the web, writing) or how it ended, and **Cancel**, **Retry** and **Open**.
+- **When it finishes:** a Windows notification, "Claude finished: …". Click it (or **Open**) for
+  the answer in the card; follow-ups continue the same session. Finished jobs are in **Recent**
+  too.
+- **What a job can do:** search and read the web (`job_web`), nothing else: no commands, no
+  files written, no MCP servers, no settings files, no API key (they're stripped, as for the
+  card). Gemini reads files only to see a job's screenshots, so a Gemini job with screenshots
+  has no web: agy can't limit reading to one folder, and file reading plus the web could send
+  your files somewhere. Claude stops after `job_max_turns` turns, and both stop after
+  `job_timeout_minutes`; what they wrote by then is kept. At most `max_jobs` run at once; the
+  rest wait.
+- **The web works both ways:** a page a job reads could try to steer it, and what you sent with
+  the question (selected text, the conversation so far) could end up in a search or a link it
+  opens. For anything private, turn `job_web` off or ask in the card instead. agy may also load
+  your own agy settings; the job's deny rules apply on top of them.
+- **Output** goes straight from the CLI to `%APPDATA%\QuickEntryPlus\jobs\<id>.jsonl`, so closing
+  the card loses nothing. The last 30 jobs are kept. Each job runs in its own Windows job
+  object: Cancel, Quit, signing out or a crash ends it and anything it started.
+- **Quitting** with jobs running asks first, then stops them. They show as **Interrupted** next
+  time, with Retry (and Open, for what they wrote and their session). Jobs stopped by a crash or a
+  restart show the same way, with a notification.
+- **Guest mode** can't run them: Ctrl+Enter says so, and your question stays in the bar.
+- They use your plan's limits like any other Claude or Gemini use (several at once use them up
+  faster). A laptop that sleeps pauses them; the time limit still counts, so a long sleep can
+  end one.
+
 ### More ways to ask
 
 Each of these can be switched on or off in the settings file. Push-to-talk is **off** by
@@ -295,6 +331,7 @@ There are two quick entries: **Claude's own pop-up** (Claude Desktop owns its sh
 | **Alt+S / Alt+W / Alt+M** | Screenshot, attach window, dictate: into Claude's pop-up (sent to a new chat) | While Claude's pop-up is open | `hotkeys` |
 | **Alt+S / Alt+W / Alt+M** | The same, attached to the Plus bar's question | While the Plus bar has focus | `hotkeys` |
 | **Alt+G** (or click the logo) | Switches the card between Claude and Gemini 4 Hydrogen | While the Plus bar has focus | `model_toggle_key` |
+| **Ctrl+Enter** | Runs the question as a background job and closes the bar | In the Plus bar | — |
 | **Esc** | Closes the Plus bar (Claude's pop-up has its own Esc) | In the Plus bar | — |
 
 **Copilot key:** map it to the same combo as `ask_hotkey`. With the defaults that's
@@ -344,6 +381,10 @@ soon as you save.
 | `ollama_model` | The Ollama model for Local (default `gemma3:4b`) |
 | `guest_mode` | Duck.ai in the card when nothing else can answer (default `true`) |
 | `guest_links` | Where Duck.ai's links open: `panel` (default) or `browser` |
+| `max_jobs` | Background jobs running at once, `1`–`5` (default `3`); the rest wait |
+| `job_timeout_minutes` | A background job is stopped after this long, `1`–`120` (default `15`) |
+| `job_max_turns` | Claude's background jobs stop after this many turns, `1`–`50` (default `10`) |
+| `job_web` | `true`/`false` (default `true`): background jobs may search and read the web, their only tools |
 | `popup_shortcut` | Claude's quick entry shortcut, used to reopen the pop-up (after a cancelled screenshot, for example). Change it if you changed Claude's |
 | `hotkeys` | Modifiers `Alt` `Ctrl` `Shift` `Win`, plus `A`–`Z`, `0`–`9`, `Space`, `Tab` or `Enter` (these need at least one modifier), or `F1`–`F24`. `""` turns a hotkey off |
 | `voice_engine` | `whisper` (on this PC) or `windows` (Win+H). An old `gemini` value means `whisper` |
@@ -361,7 +402,7 @@ drops a transcription or selection copy that finishes while paused.
 **Start with Windows**, **Open settings file**, **Open log**, **Reset position** (the answer
 bar back to the top centre, forgetting where you dragged it), **Engine setup…** (which engines
 work here, and buttons to sign in), **Clear Guest data…** (deletes Duck.ai's profile, after
-asking), **Quit**.
+asking), **Background jobs…** (the Jobs list), **Quit** (asks first while jobs are running).
 
 Log: `%APPDATA%\QuickEntryPlus\qeplus.log` (1 MB, 3 old copies kept). Unexpected errors are
 logged and shown as a small message; they never crash the app.
@@ -419,6 +460,7 @@ Self-checks (each runs on its own; input is mocked wherever something would be t
 .venv\Scripts\python tests\check_engines.py    # engine checks, fallbacks, hand-offs, setup, Local (all mocked)
 .venv\Scripts\python tests\check_guest.py      # Guest mode against a local test page (nothing sent)
 .venv\Scripts\python tests\check_no_script.py  # nothing scripts or reads Duck.ai's page
+.venv\Scripts\python tests\check_jobs.py       # background jobs (fake CLIs, no network)
 .venv\Scripts\python tests\check_claude_cli.py # real Claude Code: stream, follow-up, resume, no orphans
 .venv\Scripts\python tests\check_keys.py       # push-to-talk and double-tap logic, the real hook
 .venv\Scripts\python tests\check_sessions.py   # recent sessions, including a real resume
