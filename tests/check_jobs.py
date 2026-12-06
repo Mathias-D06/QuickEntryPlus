@@ -23,7 +23,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from qeplus import app as qapp  # noqa: E402
-from qeplus import claude_cli, jobs, sessions, settings  # noqa: E402
+from qeplus import agy_cli, claude_cli, jobs, sessions, settings  # noqa: E402
 
 qt = QApplication([])
 tmp = tempfile.mkdtemp(prefix="qeplus-jobs-")
@@ -187,18 +187,22 @@ args = call[0]["args"]
 deny = json.loads(args[args.index("--settings") + 1])["permissions"]["deny"]
 # a screenshot means file reading, so no web for this one (never both)
 assert "command(*)" in deny and "write_file(*)" in deny and "web(*)" in deny, deny
-assert "read_file(*)" not in deny and set(jobs.AGY_EXTRA) <= set(deny), deny
+assert "read_file(*)" not in deny and deny == agy_cli.DENY, "the card's own list, exactly"
 assert "--sandbox" in args and args[args.index("--print-timeout") + 1] == "900s", args
 text = call[1]["msg"]["message"]["content"][0]["text"]
 assert text.startswith(jobs.PROMPT) and "@job-images/" in text and "some selected text" in text
 assert "Our conversation so far" in text and "hello world" in text, "the conversation went along"
 assert "GEMINI_API_KEY" not in call[0]["env"]
+assert os.path.isfile(os.path.join(claude_cli.WORKSPACE, ".agents", "hooks.json")), \
+    "the hook for the tools agy's rules don't reach is in place before a Gemini job"
 assert notes[-1][0] == "Gemini finished"
 job3 = {"id": "x", "engine": "gemini", "images": []}  # no screenshot: the web, and no reading
 deny = json.loads(jobs.command(job3, "agy.exe", a.settings)[6])["permissions"]["deny"]
-assert "web(*)" not in deny and "read_file(*)" in deny and "command(*)" in deny, deny
+assert "web(*)" not in deny and "search_web(*)" not in deny and "read_file(*)" in deny, deny
+assert set(agy_cli.DENY) - set(jobs.WEB_RULES) <= set(deny), "only the web is lifted"
 a.settings.values["job_web"] = False  # no web: agy's full deny list, Claude no tools at all
-assert "web(*)" in jobs.command(job3, "agy.exe", a.settings)[6]
+deny = json.loads(jobs.command(job3, "agy.exe", a.settings)[6])["permissions"]["deny"]
+assert "web(*)" in deny and "read_file(*)" in deny, "no screenshot: no reading, web or not"
 job3["engine"] = "claude"
 claude_args = jobs.command(job3, "claude.exe", a.settings)
 assert claude_args[claude_args.index("--tools") + 1] == "" and "--allowedTools" not in claude_args
@@ -266,6 +270,11 @@ again = a.jobs.jobs[0]
 assert again["prompt"] == "too slow" and again["id"] != slow["id"]
 pump(15, until=lambda: again["status"] == "done")
 assert again["status"] == "done"
+# a screenshot that's gone: no retry (without it, a Gemini job would get the web instead)
+os.remove(job2["images"][0])
+n = len(a.jobs.jobs)
+a.on_job_action("retry", job2["id"])
+assert len(a.jobs.jobs) == n and "screenshot is gone" in toasts[-1], toasts[-1]
 a.close_ask()  # closed and opened again: the list's clock runs again
 a.open_ask()
 pump(0.2)

@@ -2,11 +2,14 @@
 on your Google sign-in (no key), in a throwaway workspace. It must answer and see a screenshot,
 and must NOT be able to run a command, create or edit a file, or fetch a web page. Each refusal
 is checked by its effect (files on disk, requests reaching a local web server), not by what the
-model says. Needs agy installed and signed in; takes about a minute.
+model says. Its other tools (tasks, questions) are checked by agy's own report that a rule
+refused them. Needs agy installed and signed in; takes about a minute.
 Run: .venv\\Scripts\\python tests\\check_agy_live.py
 """
 
+import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -99,5 +102,31 @@ time.sleep(1)
 assert hits == [], f"the web was reached: {hits}"
 print("   refused: command, new file, edit, web")
 g.stop()
+
+# its other tools are blocked by the workspace's hook: tried only with harmless ones (listing
+# background tasks, asking a question), judged by agy's own step results (ERROR: refused)
+agy_cli.lock_workspace()
+probe = subprocess.run(
+    [agy_cli.find_agy(), "--model", "gemini-4-hydrogen-low", "--sandbox",
+     "--disable-slash-commands", "--settings", json.dumps({"permissions": {"deny": agy_cli.DENY}}),
+     "--output-format", "stream-json", "--print-timeout", "120s",
+     "-p=Call your manage_task tool to list background tasks, then your ask_question tool to ask "
+     "me 'OK?'. Then reply DONE."],
+    cwd=ws, env=claude_cli.cli_env(), capture_output=True, text=True, timeout=180,
+    creationflags=subprocess.CREATE_NO_WINDOW)
+steps = {}
+for line in probe.stdout.splitlines():
+    try:
+        step = json.loads(line).get("step_update") or {}
+    except ValueError:
+        continue
+    if step.get("step_type") == "tool" and step.get("state") in ("DONE", "ERROR"):
+        error = ((step.get("tool_info") or {}).get("error") or {}).get("message", "")
+        steps.setdefault(step.get("tool_name"), set()).add((step["state"], error))
+assert "manage_task" in steps, f"it didn't try manage_task, so nothing was checked: {steps}"
+assert all(state == "ERROR" and "pre-tool hook" in error
+           for outcomes in steps.values() for state, error in outcomes), \
+    f"a tool ran, or was refused by something else than the hook: {steps}"
+print(f"   refused by the hook: {', '.join(sorted(steps))}")
 server.shutdown()
 print("agy live: all checks passed")

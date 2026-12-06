@@ -849,6 +849,7 @@ class App:
                 "Background jobs need Claude or Gemini signed in here.")
             return
         if jobs_module.find_cli(engine) is None:  # before anything leaves the bar
+            self.ask.input.setText(text)
             self.toast.show_message(f"{ENGINE_NAMES[engine]}'s CLI isn't installed on this PC.")
             return
         images = list(self.ask.attachments)
@@ -928,7 +929,9 @@ class App:
         if action == "cancel":
             self.jobs.cancel(job_id)
         elif action == "retry":
-            self.jobs.retry(job_id)
+            if self.jobs.retry(job_id) is None:
+                self.toast.show_message("Its screenshot is gone, so it can't run the same way "
+                                        "again. Ask it again from the bar.")
         elif action == "open":
             self.open_job(job_id)
 

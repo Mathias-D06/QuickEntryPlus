@@ -82,8 +82,35 @@ assert args[args.index("--model") + 1] == "gemini-4-hydrogen-medium", args
 assert "--sandbox" in args and "--disable-slash-commands" in args and "-p=" in args, args
 deny = json.loads(args[args.index("--settings") + 1])["permissions"]["deny"]
 for rule in ("command(*)", "write_file(*)", "edit_file(*)", "mcp(*)", "browser(*)",
-             "subagent(*)", "web(*)", "read_url(*)"):
+             "subagent(*)", "web(*)", "read_url(*)", "run_command(*)", "search_web(*)"):
     assert rule in deny, (rule, deny)
+# every tool call also passes the workspace's hook (written before it started), which refuses
+# anything not on its allowlist: the real command, as agy runs it (cmd /c), on sample calls
+hooks_path = os.path.join(claude_cli.WORKSPACE, ".agents", "hooks.json")
+group = json.load(open(hooks_path, encoding="utf-8"))["quick-entry-plus"]["PreToolUse"][0]
+assert group["matcher"] == "*" and "timeout" not in group["hooks"][0]  # (agy's 30 s default)
+
+
+def gate(payload: str) -> str:
+    return subprocess.run(["cmd", "/c", group["hooks"][0]["command"]], input=payload,
+                          capture_output=True, text=True, timeout=30).stdout
+
+
+def call(name: str) -> str:  # (a big call: the hook reads all of it before answering)
+    return gate(json.dumps({"toolCall": {"name": name, "args": {"x": "y" * 20000}}}))
+
+
+for tool in ("manage_task", "schedule", "send_message", "run_command", "some_future_tool",
+             "Read_File"):
+    assert json.loads(call(tool))["decision"] == "deny", tool
+for tool in ("read_file", "update_steps", "search_web"):  # left to the permission rules: no
+    assert call(tool) == "", tool  # opinion (agy takes {} as a refusal; "allow" could override)
+assert json.loads(gate("not json"))["decision"] == "deny" and json.loads(gate(""))["decision"] \
+    == "deny", "when in doubt it refuses (a hook that fails would let the call through)"
+# rewritten whole when it isn't ours (or isn't readable)
+open(hooks_path, "wb").write("﻿{broken".encode("utf-16"))
+agy_cli.lock_workspace()
+assert json.load(open(hooks_path, encoding="utf-8")) == agy_cli.HOOKS
 assert not [r for r in deny if r.startswith("read_file")], "reads stay allowed (images)"
 assert not {k.upper() for k in env} & set(claude_cli.KEY_VARIABLES), "a key reached agy"
 assert "".join(texts) == "hello world and an image" and not errors, (texts, errors)

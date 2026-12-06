@@ -45,14 +45,12 @@ ENGINES = ("claude", "gemini")
 ACTIVE = ("queued", "running")
 STATUSES = ACTIVE + ("done", "failed", "cancelled", "interrupted")
 KEEP = 30
-WEB_RULES = ("read_url(*)", "url(*)", "http(*)", "web(*)")  # what agy_cli.DENY lifts for the web
-# agy's other tools that a background job has no use for (messages, schedules, workflows, tasks,
-# sub-agents, questions nobody is there to answer)
-AGY_EXTRA = ["send_message(*)", "schedule(*)", "run_workflow(*)", "swarm(*)", "manage_task(*)",
-             "invoke_subagent(*)", "define_subagent(*)", "manage_subagents(*)", "ask_question(*)"]
+# the rules lifted from agy_cli.DENY for a job with the web
+WEB_RULES = ("read_url(*)", "url(*)", "http(*)", "web(*)", "search_web(*)")
 PROMPT = ("You are running a background task for the user, who has gone back to other work and "
-          "will read your answer later. Answer completely and stay on the question; search the "
-          "web when it helps, and name your sources. You can't run commands or change files.")
+          "will read your answer later. Answer completely and stay on the question. If you can "
+          "search the web, do when it helps, and name your sources. You can't run commands or "
+          "change files.")
 CREATE_SUSPENDED, PROCESS_SUSPEND_RESUME = 0x4, 0x800
 _ntdll = ctypes.WinDLL("ntdll")
 _ntdll.NtResumeProcess.argtypes = [ctypes.c_void_p]
@@ -99,9 +97,11 @@ def command(job: dict, cli: str, settings) -> list[str]:
                 "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config",
                 "--max-turns", str(settings["job_max_turns"]), "--system-prompt", PROMPT]
         return args + (["--allowedTools", tools] if web else [])
-    deny = list(agy_cli.DENY) + AGY_EXTRA
-    if web and not job["images"]:  # the web, and then no file reading at all
-        deny = [d for d in deny if d not in WEB_RULES] + ["read_file(*)"]
+    deny = list(agy_cli.DENY)
+    if not job["images"]:  # files are read only to see screenshots: none, no reading at all
+        deny.append("read_file(*)")
+        if web:
+            deny = [d for d in deny if d not in WEB_RULES]
     return [cli, "--model", f"gemini-4-hydrogen-{settings['hydrogen_level']}", "--sandbox",
             "--disable-slash-commands", "--settings", json.dumps({"permissions": {"deny": deny}}),
             "-p=", "--input-format", "stream-json", "--output-format", "stream-json",
@@ -328,6 +328,9 @@ class JobManager(QObject):
         return job
 
     def retry(self, job_id: str) -> dict | None:
+        """The same question again, as a new job. None if it can't be: still running, or a
+        screenshot of it is gone (without it the question isn't the same, and a Gemini job
+        without screenshots gets the web instead)."""
         old = self.get(job_id)
         if old is None or old["status"] in ACTIVE:
             return None
@@ -339,6 +342,9 @@ class JobManager(QObject):
                 copies.append(spare)
             except OSError as e:
                 log.warning("couldn't copy a screenshot for the retry: %s", e)
+                for copy in copies:
+                    os.remove(copy)
+                return None
         return self.submit(old["engine"], old["prompt"], copies, old["title"])
 
     def cancel(self, job_id: str) -> None:
@@ -411,6 +417,8 @@ class JobManager(QObject):
             data = message(job)
             os.makedirs(JOBS_DIR, exist_ok=True)
             os.makedirs(claude_cli.WORKSPACE, exist_ok=True)
+            if job["engine"] == "gemini":
+                agy_cli.lock_workspace()  # the hook for the tools its rules don't reach
             with open(output_path(job), "wb") as out, open(output_path(job, "err"), "wb") as err:
                 proc = subprocess.Popen(
                     program(command(job, cli, self.settings)), cwd=claude_cli.WORKSPACE,

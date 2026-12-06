@@ -3,7 +3,9 @@ sign-in. No API key: keys are stripped from its environment like Claude Code's.
 
 agy is an agent with tools, so it runs locked down: --sandbox, and per-run permission rules
 (never saved to agy's own settings) that deny commands, writing or editing files, the web, MCP
-servers, the browser and sub-agents. Reading files stays allowed because that's how it sees a
+servers, the browser and sub-agents; and a hook in our workspace denies every tool not on a
+short allowlist, which catches those the rules don't reach (messages, schedules, workflows,
+background tasks): everything goes except reading files and its own checklist. Reading files stays allowed because that's how it sees a
 screenshot (an @path in the message); it can read what you can, but can't change anything or
 send it anywhere. It has no system-prompt flag, so the brief goes in the first message.
 
@@ -14,6 +16,7 @@ written and read.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -24,11 +27,40 @@ from collections import deque
 
 from . import claude_cli
 from .claude_cli import RESUME_LOST, ClaudeSession, discard_attachment, valid_session_id
+from .sessions import write_json
 
 LABEL = "Gemini 4 Hydrogen"
 LEVELS = ("low", "medium", "high", "xhigh")  # reasoning levels: gemini-4-hydrogen-<level>
 DENY = ["command(*)", "write_file(*)", "edit_file(*)", "read_url(*)", "url(*)", "http(*)",
-        "web(*)", "mcp(*)", "browser(*)", "subagent(*)"]
+        "web(*)", "mcp(*)", "browser(*)", "subagent(*)",
+        "run_command(*)", "search_web(*)"]  # (by exact name too: the rules above are categories)
+# Permission rules don't reach all of agy's tools (no rule form stops manage_task, *(*)
+# included: messages to other sessions, schedules, workflows, swarms, background tasks and
+# sub-agents get through). So every tool call also passes a PreToolUse hook in the workspace
+# (lock_workspace), which denies anything not named here, including tools a later agy adds.
+# These few are left to the rules above: read_file (screenshots), update_steps (its checklist
+# for the answer) and search_web (background jobs with the web; the card's rules deny it).
+ALLOWED = ("read_file", "update_steps", "search_web")
+# The hook: inline PowerShell (no script file to lose or to be blocked by an execution policy).
+# It reads the whole call first, and says deny unless it can see an allowed tool's name (a
+# hook that fails lets the call through, so every path ends in an answer). For an allowed tool
+# it prints nothing, which agy takes as no opinion: the permission rules still decide. (Tested:
+# agy takes {} as a refusal, and "allow" might override the rules.)
+GATE = ("$ProgressPreference = 'SilentlyContinue'\n"
+        "$answer = '{\"decision\":\"deny\",\"reason\":\"Quick Entry Plus doesn''t allow this "
+        "tool.\"}'\n"
+        "try {\n"
+        "  $name = ([Console]::In.ReadToEnd() | ConvertFrom-Json).toolCall.name\n"
+        f"  if (@({', '.join(repr(t) for t in ALLOWED)}) -ccontains $name) {{ $answer = '' }}\n"
+        "} catch {}\n"
+        "[Console]::Out.Write($answer)\n"
+        "exit 0\n")
+POWERSHELL = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
+                          "WindowsPowerShell", "v1.0", "powershell.exe")
+HOOKS = {"quick-entry-plus": {"PreToolUse": [{"matcher": "*", "hooks": [{
+    "type": "command",
+    "command": f"{POWERSHELL} -NoProfile -NonInteractive -EncodedCommand "
+               f"{base64.b64encode(GATE.encode('utf-16-le')).decode()}"}]}]}}
 BRIEF = ("You are a quick desktop assistant inside Quick Entry Plus. Answer concisely; the "
          "user is in the middle of other work. Don't use tools, except to look at an attached "
          "image file named in the message.")
@@ -45,6 +77,21 @@ def find_agy() -> str | None:
         return None
     default = os.path.join(local, "agy", "bin", "agy.exe")
     return default if os.path.isfile(default) else None
+
+
+def lock_workspace() -> None:
+    """Before every agy start: the workspace's .agents\\hooks.json, which agy reads from its
+    working directory. In our own workspace only, never agy's settings. Replaced whole (a temp
+    file renamed over it), so an agy starting meanwhile never reads half of it. Raises OSError
+    if it can't be written: agy must not start without it."""
+    path = os.path.join(claude_cli.WORKSPACE, ".agents", "hooks.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            if json.load(f) == HOOKS:
+                return
+    except (OSError, ValueError):  # missing, unreadable or not ours: written again
+        pass
+    write_json(path, HOOKS)
 
 
 def friendly_error(text: str, cli: str | None) -> str:
@@ -85,7 +132,13 @@ class AgySession(ClaudeSession):
             return
         if self.session_id and not valid_session_id(self.session_id):
             self.session_id = None
-        os.makedirs(claude_cli.WORKSPACE, exist_ok=True)
+        try:
+            os.makedirs(claude_cli.WORKSPACE, exist_ok=True)
+            lock_workspace()
+        except OSError as e:
+            log.error("couldn't write agy's workspace hooks: %s", e)
+            self.failed.emit("Couldn't start Gemini 4 Hydrogen safely. Try again.")
+            return
         level = self.level()
         args = [cli, "--model", f"gemini-4-hydrogen-{level}", "--sandbox",
                 "--disable-slash-commands", "--settings",

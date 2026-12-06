@@ -159,9 +159,16 @@ What's different about Gemini here:
 - **It can read files on your PC.** agy is an agent with tools, and the only way it sees a
   screenshot is by opening the image file. Quick Entry Plus starts it with `--sandbox` and
   one-run permission rules (never saved to Antigravity's settings) that deny running commands,
-  writing or editing files, the web, MCP servers, the browser and sub-agents. It can read what
-  you can and show it in the card, but it can't change anything or send it anywhere. Claude, by
+  writing or editing files, the web, MCP servers, the browser and sub-agents. Those rules don't
+  reach all of agy's tools (messages to other sessions, schedules, workflows and background
+  tasks get through them), so every tool call also passes a hook in the app's own workspace
+  folder (`%APPDATA%\QuickEntryPlus\workspace\.agents\hooks.json`) that refuses anything but
+  reading files and its own checklist, including tools a later agy adds. It can read what you
+  can and show it in the card, but it can't change anything or send it anywhere. Claude, by
   contrast, runs with no tools at all.
+- **Your own agy hooks still run.** agy adds hooks from your own agy settings to the app's.
+  Which answer wins when one of yours allows a tool the app's hook refuses isn't documented, so
+  keep your own hooks to refusing or asking.
 - Screenshots take a few seconds longer (it opens the image with a tool), and its first answer
   in a conversation carries the "answer concisely" brief, as agy has no system-prompt option.
 - There's no sign-in status command for agy: a sign-in problem shows as an error in the card.
@@ -259,9 +266,10 @@ of the two works here).
   too.
 - **What a job can do:** search and read the web (`job_web`), nothing else: no commands, no
   files written, no MCP servers, no settings files, no API key (they're stripped, as for the
-  card). Gemini reads files only to see a job's screenshots, so a Gemini job with screenshots
-  has no web: agy can't limit reading to one folder, and file reading plus the web could send
-  your files somewhere. Claude stops after `job_max_turns` turns, and both stop after
+  card). Gemini reads files only to see a job's screenshots (a job without any can't read files
+  at all), so a Gemini job with screenshots has no web: agy can't limit reading to one folder,
+  and file reading plus the web could send your files somewhere. Its other tools are refused by
+  the same hook as in the card. Claude stops after `job_max_turns` turns, and both stop after
   `job_timeout_minutes`; what they wrote by then is kept. At most `max_jobs` run at once; the
   rest wait.
 - **The web works both ways:** a page a job reads could try to steer it, and what you sent with
