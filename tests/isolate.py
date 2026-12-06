@@ -10,7 +10,7 @@ import os
 import tempfile
 
 from qeplus import app as qapp
-from qeplus import askbar, claude_cli, guest, sessions, settings
+from qeplus import askbar, claude_cli, guest, jobs, sessions, settings
 from qeplus.win import restore_clipboard, snapshot_clipboard
 
 TMP = tempfile.mkdtemp(prefix="qeplus-check-")
@@ -22,6 +22,7 @@ askbar.POSITIONS = os.path.join(TMP, "positions.json")
 sessions.PATH = os.path.join(TMP, "sessions.json")
 guest.PROFILE_DIR = os.path.join(TMP, "webprofile")
 guest.CLEAR_MARK = os.path.join(TMP, "webprofile.delete")
+jobs.JOBS_DIR = os.path.join(TMP, "jobs")
 
 _clipboard = snapshot_clipboard()
 if _clipboard is not None:
